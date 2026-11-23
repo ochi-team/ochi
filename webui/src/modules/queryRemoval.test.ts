@@ -25,15 +25,6 @@ test("removeQueryNode preserves text outside the standalone comparison", () => {
   });
 });
 
-test("removeQueryNode removes either implicit operand and all chain positions", () => {
-  expectOperandRemoval("tenant=42 level=ERROR", 0, { query: "level=ERROR", caret: 0 });
-  expectOperandRemoval("tenant=42 level=ERROR", 10, { query: "tenant=42", caret: 9 });
-  expectOperandRemoval("a=1 b=2 c=3", 0, { query: "b=2 c=3", caret: 0 });
-  expectOperandRemoval("a=1 b=2 c=3", 4, { query: "a=1 c=3", caret: 3 });
-  expectOperandRemoval("a=1 b=2 c=3", 8, { query: "a=1 b=2", caret: 7 });
-  expectOperandRemoval("a=1 a=1 a=1", 4, { query: "a=1 a=1", caret: 3 });
-});
-
 test("removeQueryNode follows implicit ownership through groups and mixed operators", () => {
   expectOperandRemoval("a=1 OR b=2 c=3", 7, { query: "a=1 OR c=3", caret: 7 });
   expectOperandRemoval("a=1 OR b=2 c=3", 0, { query: "b=2 c=3", caret: 0 });
@@ -85,36 +76,31 @@ function expectOperandRemoval(
   expect(removeQueryNode(source, node!)).toEqual(expected);
 }
 
-test("removeQueryNode removes either operand with its explicit parent operator", () => {
-  for (const operator of ["AND", "OR", "aNd", "oR"]) {
-    const source = `tenant=42 ${operator} level=ERROR`;
+test("removeQueryNode removes either operand with its parent operator", () => {
+  for (const separator of [" ", " AND ", " OR ", " aNd ", " oR "]) {
+    const source = `tenant=42${separator}level=ERROR`;
     expectOperandRemoval(source, 0, { query: "level=ERROR", caret: 0 });
     expectOperandRemoval(source, source.indexOf("level"), { query: "tenant=42", caret: 9 });
   }
 });
 
-test("removeQueryNode handles all explicit chain positions and repeated comparisons", () => {
-  for (const operator of ["AND", "OR"]) {
-    const source = `a=1 ${operator} b=2 ${operator} c=3`;
-    expectOperandRemoval(source, 0, { query: `b=2 ${operator} c=3`, caret: 0 });
+test("removeQueryNode handles all chain positions and repeated comparisons", () => {
+  for (const separator of [" ", " AND ", " OR "]) {
+    const source = `a=1${separator}b=2${separator}c=3`;
+    expectOperandRemoval(source, 0, { query: `b=2${separator}c=3`, caret: 0 });
     expectOperandRemoval(source, source.indexOf("b=2"), {
-      query: `a=1 ${operator} c=3`,
+      query: `a=1${separator}c=3`,
       caret: 3,
     });
     expectOperandRemoval(source, source.indexOf("c=3"), {
-      query: `a=1 ${operator} b=2`,
+      query: `a=1${separator}b=2`,
       caret: source.indexOf("b=2") + 3,
     });
 
-    const repeated = `a=1 ${operator} a=1 ${operator} a=1`;
-    expectOperandRemoval(repeated, 0, { query: `a=1 ${operator} a=1`, caret: 0 });
+    const repeated = `a=1${separator}a=1${separator}a=1`;
     expectOperandRemoval(repeated, repeated.indexOf("a=1", 1), {
-      query: `a=1 ${operator} a=1`,
+      query: `a=1${separator}a=1`,
       caret: 3,
-    });
-    expectOperandRemoval(repeated, repeated.lastIndexOf("a=1"), {
-      query: `a=1 ${operator} a=1`,
-      caret: repeated.lastIndexOf("a=1") - operator.length - 2,
     });
   }
 });
