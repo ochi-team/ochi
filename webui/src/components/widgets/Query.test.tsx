@@ -110,7 +110,7 @@ test("Query history keyboard navigation, selection and exclusive scope", () => {
 
   key(appHotkeys.select);
   expect(details.open).toBe(false);
-  expect(screen.getByRole("textbox")).toHaveValue("{first}");
+  expect(screen.getByRole("textbox").textContent).toBe("{first}");
   expect(screen.getByRole("textbox")).toHaveFocus();
 
   screen.getByRole("textbox").blur();
@@ -139,7 +139,7 @@ test("Query history hotkeys do not interrupt typing and handle empty history", (
   expect(details.open).toBe(false);
 });
 
-// TODO: there must be a better place for that test to validate 
+// TODO: there must be a better place for that test to validate
 // it uses formatForDisplay and formatForDisplay correctly
 test.each([
   ["MacIntel", "⌘"],
