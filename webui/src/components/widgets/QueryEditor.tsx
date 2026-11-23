@@ -5,7 +5,7 @@ interface QueryEditorProps {
   query: string;
   setQuery: (value: string) => void;
 
-  setInputRef: (inpput: HTMLInputElement) => void;
+  setInputRef: (input: HTMLElement) => void;
 }
 
 export default function QueryEditor(props: QueryEditorProps) {
@@ -16,7 +16,7 @@ export default function QueryEditor(props: QueryEditorProps) {
       <input
         ref={props.setInputRef}
         value={props.query}
-        onInput={(event) => props.setQuery(event.currentTarget.value.trim())}
+        onInput={(event) => props.setQuery(event.currentTarget.value)}
         aria-label="LOQL query"
         class="min-w-0 flex-1 bg-transparent font-mono text-13 text-gray-12 outline-none! placeholder:text-gray-11"
         placeholder="Write a query"

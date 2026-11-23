@@ -32,7 +32,7 @@ function QueryControls(props: QueryProps) {
   const runLabel = useHotkeyLabel(appHotkeys.queryRun);
   const [running, setRunning] = createSignal(false);
   const [history, setHistory] = createSignal<readonly string[]>([]);
-  const [input, setInput] = createSignal<HTMLInputElement>();
+  const [input, setInput] = createSignal<HTMLElement>();
 
   const queryHasTimeRange = createMemo(() =>
     props.query ? queryTimeRangeRegex.test(props.query) : true,

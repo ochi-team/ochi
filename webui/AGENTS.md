@@ -2,6 +2,8 @@
 
 Run tests using `pnpm test:a` or `pnpm test:a:verbose`.
 
+Add tests only for new or changed runtime behavior not already covered. Prefer updating existing assertions over adding test cases. Do not add tests for type-only changes, renames, or behavior-preserving refactors; run existing coverage and type checks instead. For bugs, reproduce the failure with a test before fixing it.
+
 # Code style
 
 Prefer external functions when possible:

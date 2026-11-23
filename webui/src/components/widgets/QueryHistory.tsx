@@ -82,7 +82,7 @@ interface QueryHistoryProps {
   // set the query from the history to input element
   setQuery: (value: string) => void;
   // input reference itself to focus it right after setting a query
-  input: HTMLInputElement | undefined;
+  input: HTMLElement | undefined;
 }
 
 export default function QueryHistory(props: QueryHistoryProps) {
