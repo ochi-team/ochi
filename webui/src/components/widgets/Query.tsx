@@ -10,6 +10,8 @@ import QueryHistory from "@/components/widgets/QueryHistory";
 import QueryTimePresets from "@/components/widgets/QueryTimePresets";
 import QueryEditor from "./QueryEditor";
 
+const DEFAULT_QUERY = "[-5m, now]";
+
 interface QueryProps {
   range: string;
   setRange: (value: string) => void;
@@ -52,6 +54,7 @@ function QueryControls(props: QueryProps) {
 
   onSettled(() => {
     setHistory(loadQueryHistory());
+    props.setQuery(DEFAULT_QUERY);
   });
 
   useHotkey(appHotkeys.queryRun, run);

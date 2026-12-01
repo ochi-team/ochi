@@ -19,8 +19,8 @@ function renderQuery({
   range = "-15m",
   runQuery = vi.fn(async (): Promise<string | undefined> => undefined),
 } = {}) {
+  const [text, setText] = createSignal(query);
   const view = render(() => {
-    const [text, setText] = createSignal(query);
     const [timeRange, setTimeRange] = createSignal(range);
     return (
       <HotkeysProvider
@@ -39,6 +39,7 @@ function renderQuery({
       </HotkeysProvider>
     );
   });
+  setText(query);
   flush();
   return { ...view, runQuery };
 }
