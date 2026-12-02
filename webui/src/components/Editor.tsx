@@ -45,15 +45,7 @@ export default function Editor(props: EditorProps) {
           event.preventDefault();
         }
       }}
-      onInput={() => {
-        const value = singleLineSource(editor);
-        if (value !== editor.textContent || editor.querySelector("div, p, br")) {
-          const selection = captureSelection(editor, singleLineSource);
-          renderSource(editor, value, syntaxSpans(value));
-          if (selection) restoreSelection(editor, selection);
-        }
-        props.setValue(value);
-      }}
+      onInput={() => props.setValue(editor.textContent ?? "")}
       class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
       spellcheck="false"
     />
@@ -126,30 +118,7 @@ interface SourceSelection {
   focus: number;
 }
 
-// converts browser generated boundaries to spaces, e.g. <br> => \n
-function singleLineSource(root: Node): string {
-  const clone = root.cloneNode(true);
-  const walker = root.ownerDocument!.createTreeWalker(clone, NodeFilter.SHOW_ELEMENT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const element = node as Element;
-    if (element.tagName === "BR") {
-      element.replaceWith("\n");
-    } else if (element.tagName === "DIV" || element.tagName === "P") {
-      if (element.previousSibling) element.before("\n");
-      const next = element.nextSibling;
-      if (next && !(next instanceof Element && next.matches("div, p"))) {
-        element.after("\n");
-      }
-    }
-  }
-
-  return (clone.textContent ?? "").replace(/\r\n?|\n/g, " ");
-}
-
-function captureSelection(
-  root: HTMLElement,
-  readSource?: (root: Node) => string,
-): SourceSelection | null {
+function captureSelection(root: HTMLElement): SourceSelection | null {
   const selection = root.ownerDocument.getSelection();
   if (
     !selection?.anchorNode ||
@@ -162,24 +131,15 @@ function captureSelection(
   }
 
   return {
-    anchor: sourceOffset(root, selection.anchorNode, selection.anchorOffset, readSource),
-    focus: sourceOffset(root, selection.focusNode, selection.focusOffset, readSource),
+    anchor: sourceOffset(root, selection.anchorNode, selection.anchorOffset),
+    focus: sourceOffset(root, selection.focusNode, selection.focusOffset),
   };
 }
 
-function sourceOffset(
-  root: HTMLElement,
-  node: Node,
-  offset: number,
-  readSource?: (root: Node) => string,
-): number {
+function sourceOffset(root: HTMLElement, node: Node, offset: number): number {
   const range = root.ownerDocument.createRange();
   range.selectNodeContents(root);
   range.setEnd(node, offset);
-
-  if (readSource) {
-    return readSource(range.cloneContents()).length;
-  }
 
   return range.toString().length;
 }
