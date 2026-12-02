@@ -126,7 +126,7 @@ interface SourceSelection {
   focus: number;
 }
 
-// escapes input nodes keeping only test replacing inner html tags to spacing
+// converts browser generated boundaries to spaces, e.g. <br> => \n
 function singleLineSource(root: Node): string {
   const clone = root.cloneNode(true);
   const walker = root.ownerDocument!.createTreeWalker(clone, NodeFilter.SHOW_ELEMENT);

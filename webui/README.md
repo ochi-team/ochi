@@ -46,7 +46,16 @@ Serves the production build locally.
 
 ### `npm test`
 
-Runs the test suite.
+Runs the test suite, including native editing tests in headless Chromium.
+Install the browser once after installing dependencies:
+
+```sh
+pnpm exec playwright install chromium
+pnpm test:a
+```
+
+Run only browser tests with `pnpm test:a --project=browser`.
+On Linux CI, use `pnpm exec playwright install --with-deps chromium`.
 
 ## Deployment
 
