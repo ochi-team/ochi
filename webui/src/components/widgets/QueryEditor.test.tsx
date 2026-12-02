@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 
 import { HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
@@ -41,6 +41,24 @@ function selectionOffsets(root: HTMLElement) {
   range.setEnd(selection.focusNode!, selection.focusOffset);
   return { anchor, focus: range.toString().length };
 }
+
+test.each([
+  { html: "<div>tenant=42</div><div>AND level=ERROR</div>", query: "tenant=42 AND level=ERROR" },
+  { html: "tenant=42<br>AND level=ERROR", query: "tenant=42 AND level=ERROR" },
+  { html: "tenant=42\r\nAND level=ERROR", query: "tenant=42 AND level=ERROR" },
+  { html: "<div>tenant=42</div>", query: "tenant=42" },
+])("QueryEditor flattens browser line markup: $html", ({ html, query }) => {
+  const { editor } = renderSelectionEditor("tenant=42");
+  editor.innerHTML = html;
+  const end = textPosition(editor, editor.textContent!.length);
+  window.getSelection()!.setBaseAndExtent(end.node, end.offset, end.node, end.offset);
+  fireEvent.input(editor);
+  flush();
+
+  expect(editor.textContent).toBe(query);
+  expect(editor.querySelector("div, p, br")).toBeNull();
+  expect(selectionOffsets(editor)).toEqual({ anchor: query.length, focus: query.length });
+});
 
 test.each([
   { initial: "", next: "tenant=42", anchor: 0, focus: 0 },

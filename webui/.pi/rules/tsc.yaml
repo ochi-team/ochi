@@ -1,0 +1,4 @@
+command: tsc
+prompt: |
+  There is a compiler error:
+  {{.output}}

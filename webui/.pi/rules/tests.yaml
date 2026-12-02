@@ -1,0 +1,4 @@
+command: pnpm test:a
+prompt: |
+  tests fail:
+  {{.output}}
