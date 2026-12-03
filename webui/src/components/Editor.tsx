@@ -1,4 +1,4 @@
-import { createEffect, createMemo } from "solid-js";
+import { createEffect } from "solid-js";
 
 import { parseQuerySyntax, type QuerySourceRange } from "@/modules/querySyntax";
 
@@ -13,20 +13,20 @@ interface EditorProps {
 export default function Editor(props: EditorProps) {
   let editor!: HTMLDivElement;
   let renderedValue: string | undefined;
-  let renderedSpans: EditorSpan[] | undefined;
 
-  const valueSpans = createMemo(() => syntaxSpans(props.value));
+  function renderValue(value: string) {
+    if (renderedValue === value && editor.textContent === value) return;
 
-  createEffect(
-    () => ({ value: props.value, spans: valueSpans() }),
-    ({ value, spans }) => {
-      if (renderedValue === value && renderedSpans === spans && editor.textContent === value)
-        return;
-      renderSource(editor, value, spans);
-      renderedValue = value;
-      renderedSpans = spans;
-    },
-  );
+    renderSource(editor, value, syntaxSpans(value));
+    renderedValue = value;
+  }
+
+  function updateValue(value: string) {
+    renderValue(value);
+    props.setValue(value);
+  }
+
+  createEffect(() => props.value, renderValue);
 
   return (
     <div
@@ -44,6 +44,16 @@ export default function Editor(props: EditorProps) {
         if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
           event.preventDefault();
         }
+      }}
+      onCopy={(e) => transferSelection(editor, e, updateValue)}
+      onCut={(e) => transferSelection(editor, e, updateValue)}
+      onPaste={(event) => {
+        const saved = captureSelection(editor);
+        if (!event.clipboardData || !saved) return;
+
+        event.preventDefault();
+        const text = event.clipboardData.getData("text/plain").replace(/\r\n|[\r\n]/g, " ");
+        if (text) replaceSelection(editor, saved, text, updateValue);
       }}
       onInput={() => props.setValue(editor.textContent ?? "")}
       class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
@@ -171,4 +181,35 @@ function sourcePosition(root: HTMLElement, offset: number): { node: Node; offset
   if (last) return { node: last, offset: last.textContent?.length ?? 0 };
 
   return { node: root, offset: 0 };
+}
+
+function transferSelection(
+  editor: HTMLDivElement,
+  event: ClipboardEvent,
+  setValue: (value: string) => void,
+): void {
+  const saved = captureSelection(editor);
+  if (!event.clipboardData || !saved || saved.anchor === saved.focus) return;
+
+  const start = Math.min(saved.anchor, saved.focus);
+  const end = Math.max(saved.anchor, saved.focus);
+  const selectedContent = (editor.textContent ?? "").slice(start, end);
+  event.clipboardData.setData("text/plain", selectedContent);
+  event.preventDefault();
+  if (event.type === "cut") replaceSelection(editor, saved, "", setValue);
+}
+
+function replaceSelection(
+  editor: HTMLDivElement,
+  saved: SourceSelection,
+  text: string,
+  setValue: (value: string) => void,
+): void {
+  const source = editor.textContent ?? "";
+  const start = Math.min(saved.anchor, saved.focus);
+  const end = Math.max(saved.anchor, saved.focus);
+  const value = source.slice(0, start) + text + source.slice(end);
+  setValue(value);
+  const caret = start + text.length;
+  restoreSelection(editor, { anchor: caret, focus: caret });
 }

@@ -1,6 +1,6 @@
 import { render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
@@ -9,16 +9,17 @@ import QueryEditor from "./QueryEditor";
 
 function renderSelectionEditor(initial: string) {
   const [query, setQuery] = createSignal(initial);
+  const onChange = vi.fn((value: string) => setQuery(value));
   render(() => (
     <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
-      <QueryEditor query={query()} setQuery={setQuery} setInputRef={() => {}} />
+      <QueryEditor query={query()} setQuery={onChange} setInputRef={() => {}} />
     </HotkeysProvider>
   ));
   flush();
 
   const editor = screen.getByRole("textbox", { name: "LOQL query" });
   editor.focus();
-  return { editor, setQuery };
+  return { editor, query, setQuery, onChange };
 }
 
 function textPosition(root: HTMLElement, offset: number) {
@@ -31,6 +32,22 @@ function textPosition(root: HTMLElement, offset: number) {
   return { node: root, offset: 0 };
 }
 
+function selectSource(root: HTMLElement, anchor: number, focus: number) {
+  const start = textPosition(root, anchor);
+  const end = textPosition(root, focus);
+  window.getSelection()!.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
+}
+
+function clipboardEvent(type: string, plain = "") {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  const clipboardData = {
+    getData: vi.fn((format: string) => (format === "text/plain" ? plain : "<b>HTML</b>")),
+    setData: vi.fn(),
+  };
+  Object.defineProperty(event, "clipboardData", { value: clipboardData });
+  return { event, clipboardData };
+}
+
 function selectionOffsets(root: HTMLElement) {
   const selection = window.getSelection()!;
   const range = document.createRange();
@@ -41,6 +58,61 @@ function selectionOffsets(root: HTMLElement) {
   range.setEnd(selection.focusNode!, selection.focusOffset);
   return { anchor, focus: range.toString().length };
 }
+
+test.each([
+  { initial: "", anchor: 0, focus: 0, paste: "tenant=42", next: "tenant=42", caret: 9 },
+  { initial: "tenant=42", anchor: 9, focus: 7, paste: "42", next: "tenant=42", caret: 9 },
+  { initial: "a=1 AND b=2", anchor: 2, focus: 9, paste: "'😀'", next: "a='😀'=2", caret: 6 },
+  {
+    initial: "a=1",
+    anchor: 3,
+    focus: 0,
+    paste: "<b>x</b>\r\ny=2\nz=3",
+    next: "<b>x</b> y=2 z=3",
+    caret: 16,
+  },
+])(
+  "QueryEditor pastes only plain source text: %j",
+  ({ initial, anchor, focus, paste, next, caret }) => {
+    const { editor, query, onChange } = renderSelectionEditor(initial);
+    selectSource(editor, anchor, focus);
+    const { event, clipboardData } = clipboardEvent("paste", paste);
+    editor.dispatchEvent(event);
+    flush();
+
+    expect(clipboardData.getData).toHaveBeenCalledWith("text/plain");
+    expect(query()).toBe(next);
+    expect(onChange.mock.calls).toEqual([[next]]);
+    expect(editor.textContent).toBe(next);
+
+    // confirm paste happened and selection is reset
+    expect(selectionOffsets(editor)).toEqual({ anchor: caret, focus: caret });
+  },
+);
+
+test.each([
+  { type: "copy", anchor: 2, focus: 12 },
+  { type: "copy", anchor: 12, focus: 2 },
+  { type: "cut", anchor: 2, focus: 12 },
+  { type: "cut", anchor: 12, focus: 2 },
+])("QueryEditor transfers selected source across syntax spans: %j", ({ type, anchor, focus }) => {
+  const initial = "a='😀' AND b=2";
+  const { editor, query, onChange } = renderSelectionEditor(initial);
+  selectSource(editor, anchor, focus);
+  const { event, clipboardData } = clipboardEvent(type);
+  editor.dispatchEvent(event);
+  flush();
+
+  const expectedQuery = type === "cut" ? initial.slice(0, 2) + initial.slice(12) : initial;
+  const expecedSelection = type === "cut" ? { anchor: 2, focus: 2 } : { anchor, focus };
+  const expectedChangeCalls = type === "cut" ? [[query()]] : [];
+
+  expect(clipboardData.setData.mock.calls).toEqual([["text/plain", initial.slice(2, 12)]]);
+  expect(query()).toBe(expectedQuery);
+  expect(editor.textContent).toBe(query());
+  expect(selectionOffsets(editor)).toEqual(expecedSelection);
+  expect(onChange.mock.calls).toEqual(expectedChangeCalls);
+});
 
 test.each([
   { initial: "", next: "tenant=42", anchor: 0, focus: 0 },

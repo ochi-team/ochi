@@ -6,6 +6,7 @@ const Countdown = @This();
 
 // TODO: make a real waitgroup and use it here along the closed flag,
 // then find all its usage and if needed just replace to a waitgroup
+// NOTE: it's better to use semaphore counter than condition for wg
 mx: Io.Mutex = .init,
 changed: Io.Condition = .init,
 closed: Io.Event = .unset,
