@@ -12,10 +12,13 @@ interface EditorProps {
 
 export default function Editor(props: EditorProps) {
   let editor!: HTMLDivElement;
+  // the actual text content of the editor
   let renderedValue: string | undefined;
+  // means the glyph typing is in progress, the displayed content is not in the state
+  let composing = false;
 
-  function renderValue(value: string) {
-    if (renderedValue === value && editor.textContent === value) return;
+  function renderValue(value: string, force = false) {
+    if (composing || (!force && renderedValue === value && editor.textContent === value)) return;
 
     renderSource(editor, value, syntaxSpans(value));
     renderedValue = value;
@@ -26,7 +29,10 @@ export default function Editor(props: EditorProps) {
     props.setValue(value);
   }
 
-  createEffect(() => props.value, renderValue);
+  createEffect(
+    () => props.value,
+    (value) => renderValue(value),
+  );
 
   return (
     <div
@@ -39,7 +45,18 @@ export default function Editor(props: EditorProps) {
       aria-label={props.label}
       aria-placeholder={props.placeholder}
       data-placeholder={props.placeholder}
+      onCompositionStart={() => {
+        composing = true;
+      }}
+      onCompositionEnd={() => {
+        composing = false;
+        const value = editor.textContent ?? "";
+        renderValue(value, true);
+        props.setValue(value);
+      }}
       onBeforeInput={(event) => {
+        if (composing || event.isComposing) return;
+
         // https://w3c.github.io/input-events/#interface-InputEvent-Attributes
         if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
           event.preventDefault();
@@ -55,7 +72,11 @@ export default function Editor(props: EditorProps) {
         const text = event.clipboardData.getData("text/plain").replace(/\r\n|[\r\n]/g, " ");
         if (text) replaceSelection(editor, saved, text, updateValue);
       }}
-      onInput={() => props.setValue(editor.textContent ?? "")}
+      onInput={(event) => {
+        if (composing || event.isComposing || editor.textContent == props.value) return;
+
+        updateValue(editor.textContent ?? "");
+      }}
       class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
       spellcheck="false"
     />
@@ -104,6 +125,7 @@ function renderSource(root: HTMLElement, value: string, spans: EditorSpan[]): vo
     }
 
     const element = document.createElement("span");
+    //  data-query-role attr
     element.dataset.queryRole = span.role;
     element.dataset.sourceStart = String(span.start);
     element.dataset.sourceEnd = String(span.end);

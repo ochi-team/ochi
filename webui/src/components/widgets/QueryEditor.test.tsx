@@ -199,3 +199,75 @@ test.each([
     }
   }
 });
+
+test.each([
+  {
+    initial: "name=x",
+    updates: ["name='に'", "name='日本'"],
+    final: "name='日本'",
+    expectedKey: "name",
+    expectedValue: "'日本'",
+  },
+  {
+    initial: "",
+    updates: ["に", "日本😀"],
+    final: "日本😀",
+    expectedKey: undefined,
+    expectedValue: undefined,
+  },
+  {
+    initial: "name=x",
+    updates: ["name=に", "name=x"],
+    final: "name=x",
+    expectedKey: "name",
+    expectedValue: "x",
+  },
+])(
+  "QueryEditor commits composition without replacing active DOM: %j",
+  ({ initial, updates, final, expectedKey, expectedValue }) => {
+    const { editor, query, onChange } = renderSelectionEditor(initial);
+    // start composition input
+    editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+
+    const composingNode = document.createTextNode(initial);
+    editor.replaceChildren(composingNode);
+    for (const value of updates) {
+      composingNode.textContent = value;
+      // put caret to the end
+      selectSource(editor, value.length, value.length);
+      editor.dispatchEvent(
+        new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertCompositionText",
+          isComposing: true,
+        }),
+      );
+      flush();
+
+      // composition is in progress, text wasn't updated in the query yet
+      expect(onChange).not.toHaveBeenCalled();
+    }
+
+    editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    flush();
+
+    expect(query()).toBe(final);
+    expect(editor.textContent).toBe(final);
+
+    editor.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        inputType: "insertText",
+      }),
+    );
+    flush();
+
+    expect(query()).toBe(final);
+    expect(editor.textContent).toBe(final);
+    expect(onChange.mock.calls).toEqual([[final]]);
+    expect(selectionOffsets(editor)).toEqual({ anchor: final.length, focus: final.length });
+
+    expect(editor.querySelector("[data-query-role='key']")?.textContent).toBe(expectedKey);
+    expect(editor.querySelector("[data-query-role='value']")?.textContent).toBe(expectedValue);
+  },
+);
