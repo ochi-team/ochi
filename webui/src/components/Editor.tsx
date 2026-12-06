@@ -10,28 +10,27 @@ interface EditorProps {
   placeholder: string;
 }
 
+interface EditorState {
+  renderedValue: string | undefined;
+  composing: boolean;
+  editSnapshot: EditorSnapshot | null;
+  undo: EditorEdit[];
+  redo: EditorEdit[];
+}
+
 export default function Editor(props: EditorProps) {
   let editor!: HTMLDivElement;
-  // the actual text content of the editor
-  let renderedValue: string | undefined;
-  // means the glyph typing is in progress, the displayed content is not in the state
-  let composing = false;
-
-  function renderValue(value: string, force = false) {
-    if (composing || (!force && renderedValue === value && editor.textContent === value)) return;
-
-    renderSource(editor, value, syntaxSpans(value));
-    renderedValue = value;
-  }
-
-  function updateValue(value: string) {
-    renderValue(value);
-    props.setValue(value);
-  }
+  const state: EditorState = {
+    renderedValue: undefined,
+    composing: false,
+    editSnapshot: null,
+    undo: [],
+    redo: [],
+  };
 
   createEffect(
     () => props.value,
-    (value) => renderValue(value),
+    (value) => syncValue(editor, state, value),
   );
 
   return (
@@ -46,36 +45,36 @@ export default function Editor(props: EditorProps) {
       aria-placeholder={props.placeholder}
       data-placeholder={props.placeholder}
       onCompositionStart={() => {
-        composing = true;
+        state.editSnapshot = captureState(editor);
+        state.composing = true;
       }}
       onCompositionEnd={() => {
-        composing = false;
-        const value = editor.textContent ?? "";
-        renderValue(value, true);
-        props.setValue(value);
+        state.composing = false;
+        updateValue(editor, state, props.setValue, editor.textContent ?? "");
       }}
+      onKeyDown={(event) => handleKeyDown(editor, state, props.setValue, event)}
       onBeforeInput={(event) => {
-        if (composing || event.isComposing) return;
+        if (state.composing || event.isComposing) return;
 
         // https://w3c.github.io/input-events/#interface-InputEvent-Attributes
+        if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+          event.preventDefault();
+          restoreHistory(editor, state, props.setValue, event.inputType === "historyRedo");
+          return;
+        }
+
+        state.editSnapshot = captureState(editor);
         if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
           event.preventDefault();
         }
       }}
-      onCopy={(e) => transferSelection(editor, e, updateValue)}
-      onCut={(e) => transferSelection(editor, e, updateValue)}
-      onPaste={(event) => {
-        const saved = captureSelection(editor);
-        if (!event.clipboardData || !saved) return;
-
-        event.preventDefault();
-        const text = event.clipboardData.getData("text/plain").replace(/\r\n|[\r\n]/g, " ");
-        if (text) replaceSelection(editor, saved, text, updateValue);
-      }}
+      onCopy={(event) => handleClipboard(editor, state, event, props.setValue)}
+      onCut={(event) => handleClipboard(editor, state, event, props.setValue)}
+      onPaste={(event) => handleClipboard(editor, state, event, props.setValue)}
       onInput={(event) => {
-        if (composing || event.isComposing || editor.textContent == props.value) return;
+        if (state.composing || event.isComposing || editor.textContent === props.value) return;
 
-        updateValue(editor.textContent ?? "");
+        updateValue(editor, state, props.setValue, editor.textContent ?? "");
       }}
       class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
       spellcheck="false"
@@ -83,7 +82,92 @@ export default function Editor(props: EditorProps) {
   );
 }
 
-// styled query token, role defines what class it gets in the end
+function syncValue(editor: HTMLElement, state: EditorState, value: string) {
+  if (state.composing) return;
+  if (state.renderedValue === value && editor.textContent === value) return;
+
+  if (state.renderedValue !== value) {
+    // TODO: make external query replacements undoable instead of resetting history,
+    // e.g. setValue call from history component
+    state.undo.length = 0;
+    state.redo.length = 0;
+    state.editSnapshot = null;
+  }
+
+  renderSource(editor, value, syntaxSpans(value));
+  state.renderedValue = value;
+}
+
+function updateValue(
+  editor: HTMLElement,
+  state: EditorState,
+  setValue: EditorProps["setValue"],
+  value: string,
+  selection?: SourceSelection,
+) {
+  const before = state.editSnapshot ?? {
+    value: state.renderedValue ?? "",
+    selection: captureSelection(editor),
+  };
+  state.editSnapshot = null;
+
+  if (!state.composing) {
+    renderSource(editor, value, syntaxSpans(value));
+    state.renderedValue = value;
+  }
+
+  if (selection) restoreSelection(editor, selection);
+
+  if (before.value !== value) {
+    pushEdit(state.undo, { before, after: captureState(editor) });
+    // TODO: retain abandoned redo branches if action tree history navigation is added
+    state.redo.length = 0;
+  }
+
+  setValue(value);
+}
+
+function handleKeyDown(
+  editor: HTMLElement,
+  state: EditorState,
+  setValue: EditorProps["setValue"],
+  event: KeyboardEvent,
+) {
+  if (state.composing || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) {
+    return;
+  }
+
+  const key = event.key.toLowerCase();
+  const isUndoKey = key === "z" && !event.shiftKey && (event.metaKey || event.ctrlKey);
+  const isRedoKey =
+    (key === "z" && event.shiftKey && (event.metaKey || event.ctrlKey)) ||
+    (key === "y" && event.ctrlKey && !event.shiftKey);
+  if (!isUndoKey && !isRedoKey) return;
+
+  event.preventDefault();
+  restoreHistory(editor, state, setValue, isRedoKey);
+}
+
+function restoreHistory(
+  editor: HTMLElement,
+  state: EditorState,
+  setValue: EditorProps["setValue"],
+  isRedo: boolean,
+) {
+  const edit = (isRedo ? state.redo : state.undo).pop();
+  if (!edit) return;
+
+  pushEdit(isRedo ? state.undo : state.redo, edit);
+  const snapshot = isRedo ? edit.after : edit.before;
+  state.editSnapshot = null;
+
+  renderSource(editor, snapshot.value, syntaxSpans(snapshot.value));
+  state.renderedValue = snapshot.value;
+  if (snapshot.selection) restoreSelection(editor, snapshot.selection);
+
+  setValue(snapshot.value);
+}
+
 export interface EditorSpan extends QuerySourceRange {
   role: "key" | "operator" | "value" | "and" | "or";
   class?: string;
@@ -150,6 +234,18 @@ interface SourceSelection {
   focus: number;
 }
 
+interface EditorSnapshot {
+  value: string;
+  selection: SourceSelection | null;
+}
+
+// TODO: suboptimal memory wise,
+// it can hold an operation to apply instead
+interface EditorEdit {
+  before: EditorSnapshot;
+  after: EditorSnapshot;
+}
+
 function captureSelection(root: HTMLElement): SourceSelection | null {
   const selection = root.ownerDocument.getSelection();
   if (
@@ -205,33 +301,59 @@ function sourcePosition(root: HTMLElement, offset: number): { node: Node; offset
   return { node: root, offset: 0 };
 }
 
-function transferSelection(
+function handleClipboard(
   editor: HTMLDivElement,
+  state: EditorState,
   event: ClipboardEvent,
-  setValue: (value: string) => void,
+  setValue: EditorProps["setValue"],
 ): void {
   const saved = captureSelection(editor);
-  if (!event.clipboardData || !saved || saved.anchor === saved.focus) return;
+  if (!event.clipboardData || !saved) return;
+
+  if (event.type === "paste") {
+    event.preventDefault();
+    const text = event.clipboardData.getData("text/plain").replace(/\r\n|[\r\n]/g, " ");
+    if (text) replaceSelection(editor, state, saved, text, setValue);
+    return;
+  }
+
+  if (saved.anchor === saved.focus) return;
 
   const start = Math.min(saved.anchor, saved.focus);
   const end = Math.max(saved.anchor, saved.focus);
   const selectedContent = (editor.textContent ?? "").slice(start, end);
   event.clipboardData.setData("text/plain", selectedContent);
   event.preventDefault();
-  if (event.type === "cut") replaceSelection(editor, saved, "", setValue);
+
+  if (event.type === "cut") replaceSelection(editor, state, saved, "", setValue);
 }
 
 function replaceSelection(
   editor: HTMLDivElement,
+  state: EditorState,
   saved: SourceSelection,
   text: string,
-  setValue: (value: string) => void,
+  setValue: EditorProps["setValue"],
 ): void {
   const source = editor.textContent ?? "";
   const start = Math.min(saved.anchor, saved.focus);
   const end = Math.max(saved.anchor, saved.focus);
   const value = source.slice(0, start) + text + source.slice(end);
-  setValue(value);
   const caret = start + text.length;
-  restoreSelection(editor, { anchor: caret, focus: caret });
+  updateValue(editor, state, setValue, value, { anchor: caret, focus: caret });
+}
+
+function captureState(editor: HTMLElement): EditorSnapshot {
+  return { value: editor.textContent ?? "", selection: captureSelection(editor) };
+}
+
+const EDITS_LIMIT = 100;
+
+function pushEdit(edits: EditorEdit[], e: EditorEdit): EditorEdit[] {
+  while (edits.length >= EDITS_LIMIT) {
+    edits.shift();
+  }
+
+  edits.push(e);
+  return edits;
 }

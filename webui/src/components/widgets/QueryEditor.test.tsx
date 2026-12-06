@@ -271,3 +271,107 @@ test.each([
     expect(editor.querySelector("[data-query-role='value']")?.textContent).toBe(expectedValue);
   },
 );
+
+test.each([
+  {
+    name: "typing",
+    before: { anchor: 11, focus: 11 },
+    next: "a=1 AND b=23",
+    edit(editor: HTMLElement) {
+      editor.dispatchEvent(
+        new InputEvent("beforeinput", { bubbles: true, inputType: "insertText" }),
+      );
+      editor.textContent = "a=1 AND b=23";
+      selectSource(editor, 12, 12);
+      editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    },
+  },
+  {
+    name: "paste",
+    before: { anchor: 10, focus: 9 },
+    next: "a=1 AND b32",
+    edit(editor: HTMLElement) {
+      editor.dispatchEvent(clipboardEvent("paste", "3").event);
+    },
+  },
+  {
+    name: "cut",
+    before: { anchor: 10, focus: 9 },
+    next: "a=1 AND b2",
+    edit(editor: HTMLElement) {
+      editor.dispatchEvent(clipboardEvent("cut").event);
+    },
+  },
+])("QueryEditor undoes and redoes $name without source divergence", ({ before, next, edit }) => {
+  const initial = "a=1 AND b=2";
+  const { editor, query, onChange } = renderSelectionEditor(initial);
+
+  selectSource(editor, before.anchor, before.focus);
+  edit(editor);
+  flush();
+  const after = selectionOffsets(editor);
+  // edit call changes it to next
+  expect(query()).toBe(next);
+
+  const undo = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "z",
+    metaKey: true,
+  });
+  editor.dispatchEvent(undo);
+  flush();
+  // undo returns it back to initial
+  expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+    initial,
+    initial,
+    before,
+  ]);
+
+  const redo = new InputEvent("beforeinput", {
+    bubbles: true,
+    cancelable: true,
+    inputType: "historyRedo",
+  });
+  editor.dispatchEvent(redo);
+  flush();
+  // redo returns it back to next
+  expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([next, next, after]);
+  expect(onChange.mock.calls).toEqual([[next], [initial], [next]]);
+});
+
+test("QueryEditor resets history for external replacements and discards redo after a new edit", () => {
+  const { editor, query, setQuery } = renderSelectionEditor("a=1");
+
+  function paste(text: string) {
+    selectSource(editor, 3, 3);
+    editor.dispatchEvent(clipboardEvent("paste", text).event);
+    flush();
+  }
+  function history(inputType: string) {
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType }),
+    );
+    flush();
+    expect(editor.textContent).toBe(query());
+  }
+
+  paste("2");
+  expect(query()).toBe("a=12");
+
+  history("historyUndo");
+  expect(query()).toBe("a=1");
+
+  paste("3");
+  expect(query()).toBe("a=13");
+
+  // paste vanished redo
+  history("historyRedo");
+  expect(query()).toBe("a=13");
+
+  setQuery("external=4");
+  flush();
+  expect(query()).toBe("external=4");
+  history("historyUndo");
+  expect(query()).toBe("external=4");
+});
