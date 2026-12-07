@@ -63,6 +63,8 @@ export interface QueryToken extends QuerySourceRange {
   kind: TokenKind;
 }
 
+// TODO: query nodes types are compelte mess,
+// make it a single type or 2 types max: node and query node
 export interface QueryComparisonNode extends QuerySourceRange {
   kind: "comparison";
   key: QuerySourceRange;
@@ -116,6 +118,7 @@ export type QueryRegion =
   | QueryPipeSuffixRegion;
 
 export interface QuerySyntax {
+  source: string;
   regions: QueryRegion[];
   roots: QueryExpressionNode[];
   parents: Map<QueryExpressionNode, QueryBooleanNode | QueryGroupNode>;
@@ -219,7 +222,7 @@ export function parseQuerySyntax(source: string): QuerySyntax {
       pending.push(child);
     }
   }
-  return { regions, roots, parents };
+  return { source: source, regions, roots, parents };
 }
 
 export function scanQuery(source: string): QueryToken[] {
@@ -453,4 +456,32 @@ export function recognizeQueryComparisons(source: string): QueryComparisonNode[]
     nodes.push(cmpNode);
   }
   return nodes;
+}
+
+export function queryTargetAt(
+  syntax: QuerySyntax,
+  offset: number,
+): QueryComparisonNode | QueryGroupNode | null {
+  if (offset < 0 || offset > syntax.source.length) return null;
+
+  const pending = [...syntax.roots];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (offset < node.start || offset > node.end) continue;
+
+    // give a comperison node target, fast path
+    if (node.kind === "comparison") return node;
+
+    // group nodes are lower prio
+    if (node.kind === "group") {
+      if (offset < node.open.end || offset >= node.close.start) return node;
+
+      // no matching group, look inside
+      pending.push(node.expression);
+    } else {
+      pending.push(node.left, node.right);
+    }
+  }
+
+  return null;
 }

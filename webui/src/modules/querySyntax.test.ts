@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
 import {
+  queryTargetAt,
   parseQuerySyntax,
   recognizeQueryComparisons,
   scanQuery,
@@ -552,4 +553,53 @@ test("parseQuerySyntax ignores quoted delimiters when recognizing regions", () =
     a,
     op("and", b, c),
   ]);
+});
+
+test("queryTargetAt resolves comparison interiors and group delimiters", () => {
+  const source = " ( a = 'x y' OR (a=1) ) a=1 ";
+  const syntax = parseQuerySyntax(source);
+  function check(offset: number, expected: string | null, expectedKind: string) {
+    const node = queryTargetAt(syntax, offset);
+    expect(node ? [node.kind, source.slice(node.start, node.end)] : null).toEqual(
+      expected === null ? null : [expectedKind, expected],
+    );
+  }
+
+  for (const offset of [3, 4, 5, 6, 7, 9, 10, 12]) check(offset, "a = 'x y'", "comparison");
+  for (const offset of [17, 18, 19, 24, 25, 26, 27]) check(offset, "a=1", "comparison");
+
+  for (const offset of [1, 22, 23]) check(offset, "( a = 'x y' OR (a=1) )", "group");
+  for (const offset of [16, 20, 21]) check(offset, "(a=1)", "group");
+
+  for (const offset of [-1, 0, 2, 13, 14, 15]) check(offset, null, "");
+});
+
+test("queryTargetAt includes expression ends without targeting unrelated source", () => {
+  const cases = [
+    { source: "a=1", expected: "a=1" },
+    { source: "(a=1)", expected: "(a=1)" },
+    { source: "{a=1}", expected: null },
+    { source: "a=1 | b=2", expected: null },
+    { source: "(a=1 AND b=2)", expected: "(a=1 AND b=2)" },
+    { source: "a=1 ", expected: null },
+  ];
+  for (const { source, expected } of cases) {
+    const syntax = parseQuerySyntax(source);
+    const target = queryTargetAt(syntax, source.length);
+    const actual = target ? source.slice(target.start, target.end) : null;
+    expect(actual).toBe(expected);
+  }
+});
+
+test("queryTargetAt skips invalid nodes", () => {
+  for (const source of ["[a=1]", "a=", "(a=1", "| a=1", "a=1 {b=2}"]) {
+    const syntax = parseQuerySyntax(source);
+    for (
+      let offset = source.indexOf("b=2") >= 0 ? source.indexOf("b=2") : 0;
+      offset < source.length;
+      offset++
+    ) {
+      expect(queryTargetAt(syntax, offset)).toBeNull();
+    }
+  }
 });

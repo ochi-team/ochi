@@ -20,6 +20,21 @@ function operandAt(index: number) {
 const first = operandAt(index);
 ```
 
+Prefer pre-defined variables instead of branching:
+```ts
+// BAD
+expect(target ? source.slice(target.start, target.end) : null).toBe(
+    source === "a=1" || source.startsWith("(") ? source : null,
+);
+// GOOD
+const cases = [
+    { source: "a=1", expected: "a=1" },
+];
+...
+expect(actual).toBe(expected);
+
+```
+
 # Style
 
 Cut taglines, helper text and secondary labels. If a screen needs them to make sense, fix the layout.
