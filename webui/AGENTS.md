@@ -52,6 +52,9 @@ if (saved) {
 }
 ```
 
+Red flags:
+- Test css only when it represents the state, never test if it's about style
+
 # Style
 
 Cut taglines, helper text and secondary labels. If a screen needs them to make sense, fix the layout.

@@ -378,6 +378,44 @@ test("QueryEditor resets history for external replacements and discards redo aft
   expect(query()).toBe("external=4");
 });
 
+test("QueryEditor hides the close overlay without a safe collapsed target", () => {
+  const { editor, setQuery, unmount } = renderSelectionEditor("a=1 OR b=2");
+  for (const [anchor, focus, visible] of [
+    [1, 1, true],
+    [4, 4, false],
+    [8, 8, true],
+    [7, 10, false],
+  ] as const) {
+    selectSource(editor, anchor, focus);
+    document.dispatchEvent(new Event("selectionchange"));
+    flush();
+
+    expect(screen.queryAllByRole("button", { name: /Remove expression/ })).toHaveLength(
+      Number(visible),
+    );
+  }
+
+  selectSource(editor, 1, 1);
+  document.dispatchEvent(new Event("selectionchange"));
+  flush();
+  editor.blur();
+  flush();
+  expect(screen.queryByRole("button", { name: /Remove expression/ })).not.toBeInTheDocument();
+
+  editor.focus();
+  selectSource(editor, 1, 1);
+  document.dispatchEvent(new Event("selectionchange"));
+  flush();
+  setQuery("incomplete=");
+  flush();
+  expect(screen.queryByRole("button", { name: /Remove expression/ })).not.toBeInTheDocument();
+
+  unmount();
+  document.dispatchEvent(new Event("selectionchange"));
+  flush();
+  expect(screen.queryByRole("button", { name: /Remove expression/ })).not.toBeInTheDocument();
+});
+
 function virtuallySelected(editor: HTMLElement) {
   return [...editor.querySelectorAll("[data-selected-start]")].map((node) => node.textContent);
 }

@@ -1,10 +1,18 @@
-# Agent Guidelines for Ochi
-
 ## Logging database server
+
+Correctness is very important. 
+Choose to crash over corrupting data.
 
 Default port is 9014
 
+## Rules
+
+- A bug fix includes a test that fails without the fix. Run the test once without the fix to see it fail.
+- For an impossible state, use an assertion.
+
 ## Comments
+
+In comments, documentation, and PRs, use simple English (ASD-STE100 without the dictionary).
 
 Plain technical English, simple sentences.
 In general avoid comments, rather care about code readability.
@@ -19,6 +27,8 @@ Outer function comments worth to write when:
 - the function is in not in linear data flow, specific corner case
 - its arguments are not obvious, e.g. hard to assert, but input types don't describe the full type
 
+A comment explains why the code does something. A comment on a function or field describes that function or field.
+
 ## Build/Test Commands
 
 - **Build**: `zig build`
@@ -30,6 +40,7 @@ Outer function comments worth to write when:
 
 - **Naming**: PascalCase for types/structs, camelCase for variables/fields and functions, but if a function returns a type - PascalCase
 - **Comments**: TODO comments for future work, doc comments (///) for public API
+- In a file, place each function below the functions that call it.
 
 ## Imports
 

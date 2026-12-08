@@ -8,10 +8,12 @@ interface EditorProps {
   setInputRef: (input: HTMLElement) => void;
   label: string;
   placeholder: string;
+  onTargetChange?: (target: HTMLElement | null) => void;
 }
 
 interface EditorState {
   virtualSelection: HTMLElement | null;
+  onTargetChange: (target: HTMLElement | null) => void;
   renderedValue: string | undefined;
   composing: boolean;
   editSnapshot: EditorSnapshot | null;
@@ -23,6 +25,7 @@ export default function Editor(props: EditorProps) {
   let editor!: HTMLDivElement;
   const state: EditorState = {
     virtualSelection: null,
+    onTargetChange: (target) => props.onTargetChange?.(target),
     renderedValue: undefined,
     composing: false,
     editSnapshot: null,
@@ -105,7 +108,7 @@ function syncValue(editor: HTMLElement, state: EditorState, value: string) {
     state.editSnapshot = null;
   }
 
-  renderSource(editor, value, syntaxSpans(value));
+  renderSource(editor, state, value, syntaxSpans(value));
   state.renderedValue = value;
 }
 
@@ -123,7 +126,7 @@ function updateValue(
   state.editSnapshot = null;
 
   if (!state.composing) {
-    renderSource(editor, value, syntaxSpans(value));
+    renderSource(editor, state, value, syntaxSpans(value));
     state.renderedValue = value;
   }
 
@@ -172,7 +175,7 @@ function restoreHistory(
   const snapshot = isRedo ? edit.after : edit.before;
   state.editSnapshot = null;
 
-  renderSource(editor, snapshot.value, syntaxSpans(snapshot.value));
+  renderSource(editor, state, snapshot.value, syntaxSpans(snapshot.value));
   state.renderedValue = snapshot.value;
   if (snapshot.selection) restoreSelection(editor, snapshot.selection);
 
@@ -211,7 +214,15 @@ function syntaxSpans(query: string): EditorSpan[] {
   return spans;
 }
 
-function renderSource(root: HTMLElement, value: string, spans: EditorSpan[]): void {
+function renderSource(
+  root: HTMLElement,
+  state: EditorState,
+  value: string,
+  spans: EditorSpan[],
+): void {
+  state.virtualSelection = null;
+  state.onTargetChange(null);
+
   const document = root.ownerDocument;
   const fragment = document.createDocumentFragment();
 
@@ -432,6 +443,8 @@ function highlightSource(
   }
 
   if (saved) restoreSelection(root, saved);
+
+  state.onTargetChange(state.virtualSelection);
 }
 
 function highlightBoundary(root: HTMLElement, offset: number): { node: Node; offset: number } {

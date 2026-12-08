@@ -64,10 +64,10 @@ function QueryControls(props: QueryProps) {
   return (
     <section
       aria-label="Query controls"
-      class="flex h-32 shrink-0 flex-col gap-ds-12 border-b border-gray-6 bg-gray-2 px-ds-16 py-ds-12"
+      class="flex min-h-32 shrink-0 flex-col gap-ds-12 border-b border-gray-6 bg-gray-2 px-ds-16 py-ds-12"
     >
       <form
-        class="flex h-[52px] items-center gap-ds-12"
+        class="flex h-[64px] shrink-0 items-center gap-ds-12"
         onSubmit={(event) => {
           event.preventDefault();
           return run();
