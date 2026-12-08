@@ -32,7 +32,24 @@ const cases = [
 ];
 ...
 expect(actual).toBe(expected);
+```
 
+Prefer branching over ternary operator:
+```ts
+// BAD
+const node = saved
+    ?
+    queryTargetAt(selected, saved.focus)
+    :
+    null;
+highlightSource(editor, node);
+// GOOD
+if (saved) {
+    const node = queryTargetAt(selectd, saved.focus);
+    highlightSource(editor, node);
+} else {
+    highlightSource(editor, null);
+}
 ```
 
 # Style

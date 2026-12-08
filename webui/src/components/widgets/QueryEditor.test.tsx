@@ -10,7 +10,7 @@ import QueryEditor from "./QueryEditor";
 function renderSelectionEditor(initial: string) {
   const [query, setQuery] = createSignal(initial);
   const onChange = vi.fn((value: string) => setQuery(value));
-  render(() => (
+  const { unmount } = render(() => (
     <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
       <QueryEditor query={query()} setQuery={onChange} setInputRef={() => {}} />
     </HotkeysProvider>
@@ -19,7 +19,7 @@ function renderSelectionEditor(initial: string) {
 
   const editor = screen.getByRole("textbox", { name: "LOQL query" });
   editor.focus();
-  return { editor, query, setQuery, onChange };
+  return { editor, query, setQuery, onChange, unmount };
 }
 
 function textPosition(root: HTMLElement, offset: number) {
@@ -149,6 +149,7 @@ test.each([
       ["operator", "="],
       ["value", "42"],
       ["and", "aNd"],
+      ["group-open", "("],
       ["key", "level"],
       ["operator", "!="],
       ["value", "ERROR"],
@@ -156,6 +157,7 @@ test.each([
       ["key", "key"],
       ["operator", "!~"],
       ["value", "'😀 <span>'"],
+      ["group-close", ")"],
     ],
   },
   {
@@ -374,4 +376,93 @@ test("QueryEditor resets history for external replacements and discards redo aft
   expect(query()).toBe("external=4");
   history("historyUndo");
   expect(query()).toBe("external=4");
+});
+
+function virtuallySelected(editor: HTMLElement) {
+  return [...editor.querySelectorAll("[data-selected-start]")].map((node) => node.textContent);
+}
+
+test.each([
+  { source: "value = 42", offset: 5, expected: "value = 42" },
+  { source: "value = 42", offset: 7, expected: "value = 42" },
+  { source: "value = 42", offset: 10, expected: "value = 42" },
+  { source: "value =  42", offset: 8, expected: "value =  42" },
+  { source: "value  =  42", offset: 6, expected: "value  =  42" },
+  { source: "value  =  42", offset: 9, expected: "value  =  42" },
+  { source: "(value=42 and t=22)", offset: 18, expected: "t=22" },
+  { source: "(value=42 and t=22 )", offset: 19, expected: "(value=42 and t=22 )" },
+  { source: "(value=42 and t=22 )", offset: 20, expected: "(value=42 and t=22 )" },
+  { source: "( value=42 and t=22 )", offset: 1, expected: "( value=42 and t=22 )" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 2, expected: "a = 1" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 4, expected: "a = 1" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 6, expected: "a = 1" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 0, expected: "( a = 1 OR (a=1) )" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 17, expected: "( a = 1 OR (a=1) )" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 11, expected: "(a=1)" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 15, expected: "a=1" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 19, expected: "a=1" },
+  { source: "( a = 1 OR (a=1) ) a=1", offset: 8, expected: null },
+])(
+  "QueryEditor selects roles and group delimiters consistently from caret positions without changing source: %j",
+  ({ source, offset, expected }) => {
+    const { editor, query, onChange } = renderSelectionEditor(source);
+    selectSource(editor, offset, offset);
+    document.dispatchEvent(new Event("selectionchange"));
+    flush();
+
+    expect(virtuallySelected(editor)).toEqual(expected === null ? [] : [expected]);
+    expect(editor.textContent).toBe(source);
+    expect(query()).toBe(source);
+    expect(onChange).not.toHaveBeenCalled();
+  },
+);
+
+test("QueryEditor follows collapsed caret targets, clears ranges, and invalidates replaced targets", () => {
+  const source = "(a=1 OR b=2) a=1 ";
+  const { editor, setQuery, onChange } = renderSelectionEditor(source);
+  for (const [anchor, focus, expected] of [
+    [1, 1, "(a=1 OR b=2)"],
+    [8, 8, "b=2"],
+    [0, 0, "(a=1 OR b=2)"],
+    [5, 5, null],
+    [4, 4, "a=1"],
+    [13, 13, "a=1"],
+    [16, 16, "a=1"],
+    [1, 3, null],
+  ] as const) {
+    selectSource(editor, anchor, focus);
+    document.dispatchEvent(new Event("selectionchange"));
+    flush();
+
+    expect(virtuallySelected(editor)).toEqual(expected === null ? [] : [expected]);
+    expect(selectionOffsets(editor)).toEqual({ anchor, focus });
+    expect(editor.textContent).toBe(source);
+  }
+
+  selectSource(editor, 2, 2);
+  document.dispatchEvent(new Event("selectionchange"));
+  editor.querySelector<HTMLElement>("[data-query-role='key']")!.click();
+  expect(virtuallySelected(editor)).toEqual(["a=1"]);
+
+  setQuery("new=2");
+  flush();
+  expect(virtuallySelected(editor)).toEqual(["new=2"]);
+
+  editor.blur();
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(virtuallySelected(editor)).toEqual([]);
+});
+
+test("QueryEditor targets the resulting caret rather than the clicked delimiter", () => {
+  const { editor } = renderSelectionEditor("(a=1 OR b=2)");
+
+  // click on the (, but still highlight the equation
+  selectSource(editor, 2, 2);
+  editor.querySelector<HTMLElement>("[data-query-role='group-open']")!.click();
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(virtuallySelected(editor)).toEqual(["a=1"]);
+
+  selectSource(editor, 8, 8);
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(virtuallySelected(editor)).toEqual(["b=2"]);
 });

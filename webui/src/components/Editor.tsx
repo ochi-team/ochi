@@ -1,6 +1,6 @@
-import { createEffect } from "solid-js";
+import { createEffect, onSettled } from "solid-js";
 
-import { parseQuerySyntax, type QuerySourceRange } from "@/modules/querySyntax";
+import { parseQuerySyntax, queryTargetAt, type QuerySourceRange } from "@/modules/querySyntax";
 
 interface EditorProps {
   value: string;
@@ -11,6 +11,7 @@ interface EditorProps {
 }
 
 interface EditorState {
+  virtualSelection: HTMLElement | null;
   renderedValue: string | undefined;
   composing: boolean;
   editSnapshot: EditorSnapshot | null;
@@ -21,12 +22,21 @@ interface EditorState {
 export default function Editor(props: EditorProps) {
   let editor!: HTMLDivElement;
   const state: EditorState = {
+    virtualSelection: null,
     renderedValue: undefined,
     composing: false,
     editSnapshot: null,
     undo: [],
     redo: [],
   };
+
+  const selectionChanged = () => highlightSelection(editor, state);
+
+  onSettled(() => {
+    // caret position change using mouse or arrows
+    editor.ownerDocument.addEventListener("selectionchange", selectionChanged);
+    return () => editor.ownerDocument.removeEventListener("selectionchange", selectionChanged);
+  });
 
   createEffect(
     () => props.value,
@@ -52,6 +62,7 @@ export default function Editor(props: EditorProps) {
         state.composing = false;
         updateValue(editor, state, props.setValue, editor.textContent ?? "");
       }}
+      onBlur={() => highlightSource(editor, state, null, null)}
       onKeyDown={(event) => handleKeyDown(editor, state, props.setValue, event)}
       onBeforeInput={(event) => {
         if (state.composing || event.isComposing) return;
@@ -76,7 +87,7 @@ export default function Editor(props: EditorProps) {
 
         updateValue(editor, state, props.setValue, editor.textContent ?? "");
       }}
-      class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
+      class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 leading-24 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
       spellcheck="false"
     />
   );
@@ -169,7 +180,7 @@ function restoreHistory(
 }
 
 export interface EditorSpan extends QuerySourceRange {
-  role: "key" | "operator" | "value" | "and" | "or";
+  role: "key" | "operator" | "value" | "and" | "or" | "group-open" | "group-close";
   class?: string;
 }
 
@@ -186,6 +197,9 @@ function syntaxSpans(query: string): EditorSpan[] {
         { ...node.value, role: "value" },
       );
     } else if (node.kind === "group") {
+      // draw group open/close nodes in a designated spans
+      // in order to handle its highlight
+      spans.push({ ...node.open, role: "group-open" }, { ...node.close, role: "group-close" });
       pending.push(node.expression);
     } else {
       if (node.operator) spans.push({ ...node.operator, role: node.kind });
@@ -356,4 +370,82 @@ function pushEdit(edits: EditorEdit[], e: EditorEdit): EditorEdit[] {
 
   edits.push(e);
   return edits;
+}
+
+function highlightSelection(editor: HTMLDivElement, state: EditorState) {
+  if (editor.ownerDocument.activeElement !== editor || state.composing) return;
+
+  const saved = captureSelection(editor);
+  if (saved && saved.anchor === saved.focus) {
+    // no selected text, flat caret position,
+    // virtual highlight is applicable
+    const node = queryTargetAt(parseQuerySyntax(editor.textContent ?? ""), saved.focus);
+    highlightSource(editor, state, node, saved);
+  } else {
+    // selected text, clear virtual highlight
+    highlightSource(editor, state, null, saved);
+  }
+}
+
+const VIRTUAL_SELECTION_CLASS =
+  "inline-block rounded-2 bg-dark-accent py-ds-2 align-top leading-20";
+
+function highlightSource(
+  root: HTMLElement,
+  // state is passed only to manage highlight
+  state: EditorState,
+  target: QuerySourceRange | null,
+  selection: SourceSelection | null,
+): void {
+  if (state.virtualSelection && !root.contains(state.virtualSelection)) {
+    state.virtualSelection = null;
+  }
+  const previous = state.virtualSelection;
+  if (
+    target &&
+    previous &&
+    previous.dataset.selectedStart === String(target.start) &&
+    previous.dataset.selectedEnd === String(target.end)
+  )
+    return;
+
+  if (!target && !previous) return;
+
+  const saved = selection ?? captureSelection(root);
+  // clean previous highlight
+  if (previous) previous.replaceWith(...previous.childNodes);
+  state.virtualSelection = null;
+
+  if (target) {
+    const start = highlightBoundary(root, target.start);
+    const end = highlightBoundary(root, target.end);
+    const range = root.ownerDocument.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    const highlight = root.ownerDocument.createElement("span");
+    highlight.dataset.selectedStart = String(target.start);
+    highlight.dataset.selectedEnd = String(target.end);
+    highlight.className = VIRTUAL_SELECTION_CLASS;
+    highlight.append(range.extractContents());
+    range.insertNode(highlight);
+    state.virtualSelection = highlight;
+  }
+
+  if (saved) restoreSelection(root, saved);
+}
+
+function highlightBoundary(root: HTMLElement, offset: number): { node: Node; offset: number } {
+  let position = sourcePosition(root, offset);
+
+  while (position.node !== root) {
+    const node = position.node;
+    const length =
+      node.nodeType === Node.TEXT_NODE ? node.textContent!.length : node.childNodes.length;
+    if (position.offset !== 0 && position.offset !== length) break;
+
+    const parent = node.parentNode!;
+    const index = Array.prototype.indexOf.call(parent.childNodes, node);
+    position = { node: parent, offset: index + (position.offset === 0 ? 0 : 1) };
+  }
+  return position;
 }

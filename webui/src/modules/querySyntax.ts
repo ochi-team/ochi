@@ -474,7 +474,9 @@ export function queryTargetAt(
 
     // group nodes are lower prio
     if (node.kind === "group") {
-      if (offset < node.open.end || offset >= node.close.start) return node;
+      // inner expression ending wins over the closing group
+      if (offset <= node.open.end || (offset >= node.close.start && offset !== node.expression.end))
+        return node;
 
       // no matching group, look inside
       pending.push(node.expression);

@@ -566,26 +566,37 @@ test("queryTargetAt resolves comparison interiors and group delimiters", () => {
   }
 
   for (const offset of [3, 4, 5, 6, 7, 9, 10, 12]) check(offset, "a = 'x y'", "comparison");
-  for (const offset of [17, 18, 19, 24, 25, 26, 27]) check(offset, "a=1", "comparison");
+  for (const offset of [18, 19, 20, 24, 25, 26, 27]) check(offset, "a=1", "comparison");
 
-  for (const offset of [1, 22, 23]) check(offset, "( a = 'x y' OR (a=1) )", "group");
-  for (const offset of [16, 20, 21]) check(offset, "(a=1)", "group");
+  for (const offset of [1, 2, 22, 23]) check(offset, "( a = 'x y' OR (a=1) )", "group");
+  for (const offset of [16, 17, 21]) check(offset, "(a=1)", "group");
 
-  for (const offset of [-1, 0, 2, 13, 14, 15]) check(offset, null, "");
+  for (const offset of [-1, 0, 13, 14, 15]) check(offset, null, "");
 });
 
-test("queryTargetAt includes expression ends without targeting unrelated source", () => {
+test("queryTargetAt resolves caret boundaries without targeting unrelated source", () => {
+  // ! plays a caret role
   const cases = [
-    { source: "a=1", expected: "a=1" },
-    { source: "(a=1)", expected: "(a=1)" },
-    { source: "{a=1}", expected: null },
-    { source: "a=1 | b=2", expected: null },
-    { source: "(a=1 AND b=2)", expected: "(a=1 AND b=2)" },
-    { source: "a=1 ", expected: null },
+    { marked: "a=1!", expected: "a=1" },
+    { marked: "(a=1)!", expected: "(a=1)" },
+    { marked: "{a=1}!", expected: null },
+    { marked: "a=1 | b=2!", expected: null },
+    { marked: "(a=1 AND b=2)!", expected: "(a=1 AND b=2)" },
+    { marked: "a=1 !", expected: null },
+    { marked: "(value=42 and t=22!)", expected: "t=22" },
+    { marked: "(value=42 and t=22 !)", expected: "(value=42 and t=22 )" },
+    { marked: "(value=42 and t=22 )!", expected: "(value=42 and t=22 )" },
+    { marked: "(! value=42 and t=22 )", expected: "( value=42 and t=22 )" },
+    { marked: "(!a=1)", expected: "(a=1)" },
+    { marked: "((a=1!))", expected: "a=1" },
+    { marked: "((a=1)!)", expected: "(a=1)" },
+    { marked: "(a=1 OR! b=2)", expected: null },
+    { marked: "(a=1 ! OR b=2)", expected: null },
   ];
-  for (const { source, expected } of cases) {
+  for (const { marked, expected } of cases) {
+    const source = marked.replace("!", "");
     const syntax = parseQuerySyntax(source);
-    const target = queryTargetAt(syntax, source.length);
+    const target = queryTargetAt(syntax, marked.indexOf("!"));
     const actual = target ? source.slice(target.start, target.end) : null;
     expect(actual).toBe(expected);
   }
