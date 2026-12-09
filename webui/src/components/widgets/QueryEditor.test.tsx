@@ -416,6 +416,88 @@ test("QueryEditor hides the close overlay without a safe collapsed target", () =
   expect(screen.queryByRole("button", { name: /Remove expression/ })).not.toBeInTheDocument();
 });
 
+test.each([
+  { source: "tenant=42 AND level=ERROR", offset: 2, next: "level=ERROR", caret: 0 },
+  { source: "tenant=42 AND level=ERROR", offset: 16, next: "tenant=42", caret: 9 },
+  { source: "a=1 OR b=2 AND c=3", offset: 8, next: "a=1 OR c=3", caret: 7 },
+  { source: "a=1 AND (b=2 OR c=3)", offset: 10, next: "a=1 AND (c=3)", caret: 9 },
+  { source: "a=1 AND (b=2 OR c=3)", offset: 8, next: "a=1", caret: 3 },
+  {
+    source: "[-15m, now] {tenant=42} level=ERROR",
+    offset: 15,
+    next: "[-15m, now] {} level=ERROR",
+    caret: 13,
+  },
+  { source: "tenant=42", offset: 2, next: "", caret: 0 },
+])(
+  "QueryEditor removes the active node as one undoable edit: %j",
+  ({ source, offset, next, caret }) => {
+    const { editor, query } = renderSelectionEditor(source);
+    selectSource(editor, offset, offset);
+    document.dispatchEvent(new Event("selectionchange"));
+    flush();
+
+    // click close control
+    const button = screen.getByRole("button", { name: /Remove expression/ });
+    const previousHighlight = editor.querySelector("[data-selected-start]");
+    const previousLabel = button.getAttribute("aria-label");
+    button.click();
+    flush();
+    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+      next,
+      next,
+      { anchor: caret, focus: caret },
+    ]);
+
+    // control is disposed
+    expect(editor).toHaveFocus();
+    expect(previousHighlight).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: previousLabel! })).not.toBeInTheDocument();
+
+    // undo
+    editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "z", metaKey: true }));
+    flush();
+    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+      source,
+      source,
+      { anchor: offset, focus: offset },
+    ]);
+
+    // redo
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", {
+        bubbles: true,
+        cancelable: true,
+        inputType: "historyRedo",
+      }),
+    );
+    flush();
+    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+      next,
+      next,
+      { anchor: caret, focus: caret },
+    ]);
+
+    // undo again
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", {
+        bubbles: true,
+        cancelable: true,
+        inputType: "historyUndo",
+      }),
+    );
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", {
+        bubbles: true,
+        cancelable: true,
+        inputType: "historyUndo",
+      }),
+    );
+    flush();
+    expect(query()).toBe(source);
+  },
+);
+
 function virtuallySelected(editor: HTMLElement) {
   return [...editor.querySelectorAll("[data-selected-start]")].map((node) => node.textContent);
 }
@@ -457,7 +539,7 @@ test.each([
 
 test("QueryEditor follows collapsed caret targets, clears ranges, and invalidates replaced targets", () => {
   const source = "(a=1 OR b=2) a=1 ";
-  const { editor, setQuery, onChange } = renderSelectionEditor(source);
+  const { editor, setQuery } = renderSelectionEditor(source);
   for (const [anchor, focus, expected] of [
     [1, 1, "(a=1 OR b=2)"],
     [8, 8, "b=2"],

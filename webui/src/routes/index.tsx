@@ -190,7 +190,7 @@ export default function Home() {
   // sets query and time range
   function updateQuery(value: string) {
     const next = setQueryExtractingRange(value);
-    setQuery(next.query.trim());
+    setQuery(next.query);
     setRange(next.range);
   }
 

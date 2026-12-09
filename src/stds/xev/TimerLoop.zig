@@ -300,6 +300,7 @@ pub fn addTimer(self: *TimerLoop, intervalNs: u64, ctx: *anyopaque, tick: TickFn
     self.notify();
 }
 
+// TODO: if we really need spin lock consider MCS or something similar
 pub fn spinLock(m: *std.atomic.Mutex) void {
     while (!m.tryLock()) std.atomic.spinLoopHint();
 }

@@ -22,9 +22,10 @@ const MissRateMeter = m.Counter(u32);
 // as 64 bytes it's doubling the size
 // TODO: try a simple TTL cache if it consumes much less memory and gives enough miss/total ratio
 // TODO: define several comptime buckets up to cpus count to reduce lock contention
-// TODO: profile lock contention, apply seq lock, rcu or brlock
+// TODO: profile lock contention, apply seq lock, rcu or brlock, or even spin lock or lock free
 // TODO: make a mechanic to clean on closing a table/partition
 // TODO: memory pool is not thred safe, if we have extensive usage of it worth implementing
+// TODO: consider hazard pointers instead of ref counter since it has hgh contention access
 // a lock free pool, using lock cloe by is also not safe
 pub fn Cache(comptime V: type) type {
     return struct {

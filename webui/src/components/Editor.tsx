@@ -1,6 +1,13 @@
-import { createEffect, onSettled } from "solid-js";
+import { Show, createEffect, createSignal, onSettled } from "solid-js";
 
+import { removeQueryNode } from "@/modules/queryRemoval";
 import { parseQuerySyntax, queryTargetAt, type QuerySourceRange } from "@/modules/querySyntax";
+
+interface CloseControl {
+  expression: string;
+  left: number;
+  top: number;
+}
 
 interface EditorProps {
   value: string;
@@ -8,7 +15,6 @@ interface EditorProps {
   setInputRef: (input: HTMLElement) => void;
   label: string;
   placeholder: string;
-  onTargetChange?: (target: HTMLElement | null) => void;
 }
 
 interface EditorState {
@@ -23,9 +29,29 @@ interface EditorState {
 
 export default function Editor(props: EditorProps) {
   let editor!: HTMLDivElement;
+  let surface!: HTMLDivElement;
+  const [closeControl, setCloseControl] = createSignal<CloseControl | null>(null);
+
+  function updateTarget(target: HTMLElement | null) {
+    if (!target) {
+      setCloseControl(null);
+      return;
+    }
+
+    const bounds = target.getBoundingClientRect();
+    const origin = surface.getBoundingClientRect();
+    // The design places an 18px control immediately above the highlight\'s right edge.
+    const controlSize = 18;
+    setCloseControl({
+      expression: target.textContent ?? "",
+      left: bounds.right - origin.left - controlSize,
+      top: bounds.top - origin.top - controlSize,
+    });
+  }
+
   const state: EditorState = {
     virtualSelection: null,
-    onTargetChange: (target) => props.onTargetChange?.(target),
+    onTargetChange: updateTarget,
     renderedValue: undefined,
     composing: false,
     editSnapshot: null,
@@ -47,53 +73,105 @@ export default function Editor(props: EditorProps) {
   );
 
   return (
-    <div
-      ref={(element) => {
-        editor = element;
-        props.setInputRef(element);
-      }}
-      contenteditable="plaintext-only"
-      role="textbox"
-      aria-label={props.label}
-      aria-placeholder={props.placeholder}
-      data-placeholder={props.placeholder}
-      onCompositionStart={() => {
-        state.editSnapshot = captureState(editor);
-        state.composing = true;
-      }}
-      onCompositionEnd={() => {
-        state.composing = false;
-        updateValue(editor, state, props.setValue, editor.textContent ?? "");
-      }}
-      onBlur={() => highlightSource(editor, state, null, null)}
-      onKeyDown={(event) => handleKeyDown(editor, state, props.setValue, event)}
-      onBeforeInput={(event) => {
-        if (state.composing || event.isComposing) return;
+    <div ref={surface} class="relative flex min-w-0 flex-1">
+      <div
+        ref={(element) => {
+          editor = element;
+          props.setInputRef(element);
+        }}
+        contenteditable="plaintext-only"
+        role="textbox"
+        aria-label={props.label}
+        aria-placeholder={props.placeholder}
+        data-placeholder={props.placeholder}
+        onCompositionStart={() => {
+          state.editSnapshot = captureState(editor);
+          state.composing = true;
+        }}
+        onCompositionEnd={() => {
+          state.composing = false;
+          updateValue(editor, state, props.setValue, editor.textContent ?? "");
+        }}
+        onBlur={() => highlightSource(editor, state, null, null)}
+        onKeyDown={(event) => handleKeyDown(editor, state, props.setValue, event)}
+        onBeforeInput={(event) => {
+          if (state.composing || event.isComposing) return;
 
-        // https://w3c.github.io/input-events/#interface-InputEvent-Attributes
-        if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
-          event.preventDefault();
-          restoreHistory(editor, state, props.setValue, event.inputType === "historyRedo");
-          return;
-        }
+          // https://w3c.github.io/input-events/#interface-InputEvent-Attributes
+          if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+            event.preventDefault();
+            restoreHistory(editor, state, props.setValue, event.inputType === "historyRedo");
+            return;
+          }
 
-        state.editSnapshot = captureState(editor);
-        if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
-          event.preventDefault();
-        }
-      }}
-      onCopy={(event) => handleClipboard(editor, state, event, props.setValue)}
-      onCut={(event) => handleClipboard(editor, state, event, props.setValue)}
-      onPaste={(event) => handleClipboard(editor, state, event, props.setValue)}
-      onInput={(event) => {
-        if (state.composing || event.isComposing || editor.textContent === props.value) return;
+          state.editSnapshot = captureState(editor);
+          if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
+            event.preventDefault();
+          }
+        }}
+        onCopy={(event) => handleClipboard(editor, state, event, props.setValue)}
+        onCut={(event) => handleClipboard(editor, state, event, props.setValue)}
+        onPaste={(event) => handleClipboard(editor, state, event, props.setValue)}
+        onInput={(event) => {
+          if (state.composing || event.isComposing || editor.textContent === props.value) return;
 
-        updateValue(editor, state, props.setValue, editor.textContent ?? "");
-      }}
-      class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 leading-24 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
-      spellcheck="false"
-    />
+          updateValue(editor, state, props.setValue, editor.textContent ?? "");
+        }}
+        class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 leading-24 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
+        spellcheck="false"
+      />
+      <Show when={closeControl()}>
+        {(control) => (
+          <button
+            type="button"
+            aria-label={`Remove expression ${control().expression}`}
+            class="z-10 flex size-ds-18 items-center justify-center rounded-2 bg-transparent text-text-secondary outline-dark-ring"
+            style={{
+              position: "absolute",
+              left: `${control().left}px`,
+              top: `${control().top}px`,
+            }}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => removeActiveNode(editor, state, props.setValue)}
+          >
+            <svg aria-hidden="true" width="10" height="10">
+              <use href="/icons.svg#close" />
+            </svg>
+          </button>
+        )}
+      </Show>
+    </div>
   );
+}
+
+function removeActiveNode(
+  editor: HTMLElement,
+  state: EditorState,
+  setValue: EditorProps["setValue"],
+) {
+  if (state.composing || !state.virtualSelection) return;
+
+  const saved = captureSelection(editor);
+  if (!saved || saved.anchor !== saved.focus) return;
+
+  const source = editor.textContent ?? "";
+  const target = queryTargetAt(parseQuerySyntax(source), saved.focus);
+  if (
+    !target ||
+    state.virtualSelection.dataset.selectedStart !== String(target.start) ||
+    state.virtualSelection.dataset.selectedEnd !== String(target.end)
+  )
+    return;
+
+  const result = removeQueryNode(source, target);
+  if (!result) return;
+
+  state.editSnapshot = captureState(editor);
+  editor.focus();
+  updateValue(editor, state, setValue, result.query, {
+    anchor: result.caret,
+    focus: result.caret,
+  });
 }
 
 function syncValue(editor: HTMLElement, state: EditorState, value: string) {
