@@ -62,6 +62,62 @@ function selectionOffsets(root: HTMLElement) {
 }
 
 test.each([
+  { key: "(", open: "(", close: ")" },
+  { key: ")", open: "(", close: ")" },
+  { key: "{", open: "{", close: "}" },
+  { key: "}", open: "{", close: "}" },
+  { key: '"', open: '"', close: '"' },
+  { key: "'", open: "'", close: "'" },
+])("QueryEditor surrounds selected text with $key", ({ key, open, close }) => {
+  const initial = "a='😀' AND b=2";
+  for (const [anchor, focus] of [
+    [2, 12],
+    [12, 2],
+    [0, initial.length],
+  ]) {
+    const { editor, query, onChange, unmount } = renderSelectionEditor(initial);
+    selectSource(editor, anchor, focus);
+    const start = Math.min(anchor, focus);
+    const end = Math.max(anchor, focus);
+    const selected = initial.slice(start, end);
+    const next = initial.slice(0, start) + open + selected + close + initial.slice(end);
+    const event = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key,
+      shiftKey: true,
+    });
+    editor.dispatchEvent(event);
+    flush();
+    expect(event.defaultPrevented).toBe(true);
+    expect([query(), editor.textContent, window.getSelection()!.toString()]).toEqual([
+      next,
+      next,
+      selected,
+    ]);
+    expect(onChange.mock.calls).toEqual([[next]]);
+
+    // undo
+    editor.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        key: "z",
+        metaKey: true,
+      }),
+    );
+    flush();
+    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+      initial,
+      initial,
+      { anchor, focus },
+    ]);
+    expect(onChange.mock.calls).toEqual([[next], [initial]]);
+    unmount();
+  }
+});
+
+test.each([
   { initial: "", anchor: 0, focus: 0, paste: "tenant=42", next: "tenant=42", caret: 9 },
   { initial: "tenant=42", anchor: 9, focus: 7, paste: "42", next: "tenant=42", caret: 9 },
   { initial: "a=1 AND b=2", anchor: 2, focus: 9, paste: "'😀'", next: "a='😀'=2", caret: 6 },
@@ -277,6 +333,16 @@ test.each([
 );
 
 test.each([
+  {
+    name: "surround",
+    before: { anchor: 10, focus: 2 },
+    next: "a=(1 AND b=)2",
+    edit(editor: HTMLElement) {
+      editor.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: ")" }),
+      );
+    },
+  },
   {
     name: "typing",
     before: { anchor: 11, focus: 11 },

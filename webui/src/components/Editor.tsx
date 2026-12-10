@@ -242,7 +242,24 @@ function handleKeyDown(
   setValue: EditorProps["setValue"],
   event: KeyboardEvent,
 ) {
-  if (state.composing || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) {
+  if (state.composing || event.isComposing || event.altKey) return;
+
+  if (!event.metaKey && !event.ctrlKey) {
+    const pair = surroundPair(event.key);
+    const saved = captureSelection(editor);
+    if (!pair || !saved || saved.anchor === saved.focus) return;
+
+    event.preventDefault();
+    const source = editor.textContent ?? "";
+    const start = Math.min(saved.anchor, saved.focus);
+    const end = Math.max(saved.anchor, saved.focus);
+    const value =
+      source.slice(0, start) + pair[0] + source.slice(start, end) + pair[1] + source.slice(end);
+    state.editSnapshot = captureState(editor);
+    updateValue(editor, state, setValue, value, {
+      anchor: saved.anchor + 1,
+      focus: saved.focus + 1,
+    });
     return;
   }
 
@@ -255,6 +272,22 @@ function handleKeyDown(
 
   event.preventDefault();
   restoreHistory(editor, state, setValue, isRedoKey);
+}
+
+function surroundPair(key: string): readonly [string, string] | null {
+  switch (key) {
+    case "(":
+    case ")":
+      return ["(", ")"];
+    case "{":
+    case "}":
+      return ["{", "}"];
+    case '"':
+    case "'":
+      return [key, key];
+    default:
+      return null;
+  }
 }
 
 function restoreHistory(
