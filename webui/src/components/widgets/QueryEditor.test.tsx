@@ -2,16 +2,18 @@ import { render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { expect, test, vi } from "vitest";
 
-import { HotkeysProvider } from "@/modules/hotkeys";
+import { browserPlatform, HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
+
+import { pushModBackspace } from "@/tests/events";
 
 import QueryEditor from "./QueryEditor";
 
-function renderSelectionEditor(initial: string) {
+function renderSelectionEditor(initial: string, customHotkeys = {}) {
   const [query, setQuery] = createSignal(initial);
   const onChange = vi.fn((value: string) => setQuery(value));
   const { unmount } = render(() => (
-    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
+    <HotkeysProvider scope="query" appHotkeys={appHotkeys} customHotkeys={customHotkeys}>
       <QueryEditor query={query()} setQuery={onChange} setInputRef={() => {}} />
     </HotkeysProvider>
   ));
@@ -432,69 +434,81 @@ test.each([
 ])(
   "QueryEditor removes the active node as one undoable edit: %j",
   ({ source, offset, next, caret }) => {
-    const { editor, query } = renderSelectionEditor(source);
-    selectSource(editor, offset, offset);
-    document.dispatchEvent(new Event("selectionchange"));
-    flush();
+    for (const method of ["button", "shortcut"]) {
+      const { editor, query, unmount } = renderSelectionEditor(source);
+      selectSource(editor, offset, offset);
+      document.dispatchEvent(new Event("selectionchange"));
+      flush();
 
-    // click close control
-    const button = screen.getByRole("button", { name: /Remove expression/ });
-    const previousHighlight = editor.querySelector("[data-selected-start]");
-    const previousLabel = button.getAttribute("aria-label");
-    button.click();
-    flush();
-    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
-      next,
-      next,
-      { anchor: caret, focus: caret },
-    ]);
+      // click close control
+      const button = screen.getByRole("button", { name: /Remove expression/ });
+      const previousHighlight = editor.querySelector("[data-selected-start]");
+      const previousLabel = button.getAttribute("aria-label");
+      if (method === "button") {
+        button.click();
+      } else {
+        // default cmd + backspace must not be called,
+        // it's important property of the editor
+        expect(pushModBackspace(editor).defaultPrevented).toBe(true);
+        editor.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Backspace" }));
+      }
+      flush();
+      expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+        next,
+        next,
+        { anchor: caret, focus: caret },
+      ]);
 
-    // control is disposed
-    expect(editor).toHaveFocus();
-    expect(previousHighlight).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: previousLabel! })).not.toBeInTheDocument();
+      // control is disposed
+      expect(editor).toHaveFocus();
+      expect(previousHighlight).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: previousLabel! })).not.toBeInTheDocument();
 
-    // undo
-    editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "z", metaKey: true }));
-    flush();
-    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
-      source,
-      source,
-      { anchor: offset, focus: offset },
-    ]);
+      // undo
+      editor.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "z", metaKey: true }),
+      );
+      flush();
+      expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+        source,
+        source,
+        { anchor: offset, focus: offset },
+      ]);
 
-    // redo
-    editor.dispatchEvent(
-      new InputEvent("beforeinput", {
-        bubbles: true,
-        cancelable: true,
-        inputType: "historyRedo",
-      }),
-    );
-    flush();
-    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
-      next,
-      next,
-      { anchor: caret, focus: caret },
-    ]);
+      // redo
+      editor.dispatchEvent(
+        new InputEvent("beforeinput", {
+          bubbles: true,
+          cancelable: true,
+          inputType: "historyRedo",
+        }),
+      );
+      flush();
+      expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+        next,
+        next,
+        { anchor: caret, focus: caret },
+      ]);
 
-    // undo again
-    editor.dispatchEvent(
-      new InputEvent("beforeinput", {
-        bubbles: true,
-        cancelable: true,
-        inputType: "historyUndo",
-      }),
-    );
-    editor.dispatchEvent(
-      new InputEvent("beforeinput", {
-        bubbles: true,
-        cancelable: true,
-        inputType: "historyUndo",
-      }),
-    );
-    flush();
-    expect(query()).toBe(source);
+      // undo again
+      editor.dispatchEvent(
+        new InputEvent("beforeinput", {
+          bubbles: true,
+          cancelable: true,
+          inputType: "historyUndo",
+        }),
+      );
+      editor.dispatchEvent(
+        new InputEvent("beforeinput", {
+          bubbles: true,
+          cancelable: true,
+          inputType: "historyUndo",
+        }),
+      );
+      flush();
+      expect(query()).toBe(source);
+      unmount();
+    }
   },
 );
 
@@ -586,3 +600,51 @@ test("QueryEditor targets the resulting caret rather than the clicked delimiter"
   document.dispatchEvent(new Event("selectionchange"));
   expect(virtuallySelected(editor)).toEqual(["b=2"]);
 });
+
+test.each(["MacIntel", "Win32", "Linux x86_64"])(
+  "QueryEditor removes once and blocks native deletion on %s",
+  (platform) => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(platform);
+    const source = "a=1 OR b=2 AND c=3";
+    const { editor, query, onChange } = renderSelectionEditor(source);
+    selectSource(editor, 8, 8);
+    expect(pushModBackspace(editor).defaultPrevented).toBe(true);
+    flush();
+    expect([query(), editor.textContent, selectionOffsets(editor), onChange.mock.calls]).toEqual([
+      "a=1 OR c=3",
+      "a=1 OR c=3",
+      { anchor: 7, focus: 7 },
+      [["a=1 OR c=3"]],
+    ]);
+
+    editor.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Backspace" }));
+    // it doesn't change the DOM, just confirms the normal backspace is not prevented,
+    // that's why next undo skips it
+    const plain = new InputEvent("beforeinput", {
+      bubbles: true,
+      cancelable: true,
+      inputType: "deleteContentBackward",
+    });
+    editor.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(false);
+
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "historyUndo" }),
+    );
+    flush();
+    expect(query()).toBe(source);
+    vi.restoreAllMocks();
+  },
+);
+
+test.each([4, 5, 6, 8])(
+  "QueryEditor suppresses modified deletion without a target at %s",
+  (offset) => {
+    const source = "a=1 AND incomplete=";
+    const { editor, query, onChange } = renderSelectionEditor(source);
+    selectSource(editor, offset, offset);
+    expect(pushModBackspace(editor).defaultPrevented).toBe(true);
+    expect(query()).toBe(source);
+    expect(onChange).not.toHaveBeenCalled();
+  },
+);

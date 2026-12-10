@@ -13,7 +13,7 @@ import QueryEditor from "./QueryEditor";
 function renderBrowserEditor(source: string) {
   const [query, setQuery] = createSignal(source);
   render(() => (
-    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
+    <HotkeysProvider scope="query" appHotkeys={appHotkeys}>
       <QueryEditor query={query()} setQuery={setQuery} setInputRef={() => {}} />
     </HotkeysProvider>
   ));

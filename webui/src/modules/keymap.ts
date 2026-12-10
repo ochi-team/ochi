@@ -11,6 +11,11 @@ export const appHotkeys = defineAppHotkeys({
   queryEdit: { hotkey: "A", scope: "query", meta: { name: "Focus query", scope: "Query" } },
   queryRun: { hotkey: "Mod+Enter", scope: "query", meta: { name: "Run query", scope: "Query" } },
   queryClose: { hotkey: "Escape", scope: "query", meta: { name: "Unfocus", scope: "Query" } },
+  queryRemove: {
+    hotkey: "Mod+Backspace",
+    scope: "query",
+    meta: { name: "Remove expression", scope: "Query" },
+  },
   historyOpen: { hotkey: "H", scope: "query", meta: { name: "Query history", scope: "Query" } },
 
   up: { hotkey: "K", meta: { name: "Up", scope: "Navigation", group: "Up / Down" } },

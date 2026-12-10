@@ -1,5 +1,7 @@
 import { Show, createEffect, createSignal, onSettled } from "solid-js";
 
+import { useHotkey } from "@/modules/hotkeys";
+import { appHotkeys } from "@/modules/keymap";
 import { removeQueryNode } from "@/modules/queryRemoval";
 import { parseQuerySyntax, queryTargetAt, type QuerySourceRange } from "@/modules/querySyntax";
 
@@ -58,6 +60,21 @@ export default function Editor(props: EditorProps) {
     undo: [],
     redo: [],
   };
+
+  useHotkey(
+    appHotkeys.queryRemove,
+    () => {
+      if (state.composing || editor.ownerDocument.activeElement !== editor) return;
+      removeActiveNode(editor, state, props.setValue);
+    },
+    {
+      ignoreInputs: false,
+      preventDefault: true,
+      get target() {
+        return editor;
+      },
+    },
+  );
 
   const selectionChanged = () => highlightSelection(editor, state);
 
