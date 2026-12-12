@@ -6,7 +6,9 @@ const Store = @import("../Store.zig").Store;
 const AccumulatorPool = @import("../AccumulatorPool.zig");
 const TimerLoop = @import("../stds/xev/TimerLoop.zig");
 const Field = @import("../store/lines.zig").Field;
-const process = @import("ingest.zig").process;
+const httpz = @import("httpz");
+const ingestLokiJsonHandler = @import("ingest.zig").ingestLokiJsonHandler;
+const ApiError = @import("../server/error.zig").ApiError;
 const Logger = @import("logging");
 
 const testing = std.testing;
@@ -21,6 +23,11 @@ const Conf = @import("../Conf.zig");
 const Consts = @import("../Consts.zig");
 
 test "large body is processed and appears in the query response" {
+    try largeBody(false);
+    try largeBody(true);
+}
+
+fn largeBody(gzip: bool) !void {
     const alloc = testing.allocator;
     const io = testing.io;
 
@@ -87,7 +94,25 @@ test "large body is processed and appears in the query response" {
     }
     body.appendSliceAssumeCapacity("]}]}");
 
-    try process(io, a, &ctx, body.items, .{ .tenantID = ctx.request.tenantID });
+    var request = httpz.testing.init(.{});
+    defer request.deinit();
+    request.header("content-type", "application/json");
+    if (gzip) {
+        var compressed: Io.Writer.Allocating = try .initCapacity(a, 1024);
+        defer compressed.deinit();
+        const window = try a.alloc(u8, std.compress.flate.max_window_len);
+        defer a.free(window);
+        var encoder = try std.compress.flate.Compress.init(&compressed.writer, window, .gzip, .fastest);
+        try encoder.writer.writeAll(body.items);
+        try encoder.finish();
+        try testing.expect(compressed.written().len < Consts.maxBlockSize);
+        request.header("content-encoding", "gzip");
+        request.body(compressed.written());
+    } else {
+        request.body(body.items);
+    }
+    try ingestLokiJsonHandler(&ctx, request.req, request.res);
+    try testing.expectEqual(200, request.res.status);
 
     var tags = [_]Field{.{ .key = "app", .value = "large" }};
     const encodedTags = try encodeTags(a, tags[0..]);

@@ -100,22 +100,12 @@ fn next(self: *AccumulatorPool) *Slot {
     return self.ring.next();
 }
 
-pub fn acquire(self: *AccumulatorPool, io: Io, bodySize: usize) !*Slot {
+pub fn acquire(self: *AccumulatorPool, io: Io) !*Slot {
     if (!self.operations.add(io)) return error.Stopped;
     errdefer self.operations.done(io);
 
     const slot = self.next();
     slot.mx.lockUncancelable(io);
-    errdefer slot.mx.unlock(io);
-
-    // TODO: implementing a compression this won't work,
-    // because uncompressed body size is not known in advance
-    // we need to handle full capacity on append in order to flush a buffer on time
-    const buf = &slot.accumulator.buffer;
-    if (buf.end_index + bodySize > buf.buffer.len) {
-        try slot.accumulator.flush(io, self.alloc);
-    }
-
     return slot;
 }
 

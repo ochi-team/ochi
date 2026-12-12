@@ -47,7 +47,7 @@ test "shutdown accumulator pool detaches pending and armed slot deadlines" {
             {
                 defer pool.deinit(alloc);
                 for (0..slots) |_| {
-                    const slot = try pool.acquire(io, 0);
+                    const slot = try pool.acquire(io);
                     defer pool.release(io, slot);
                     var tags = [_]Field{.{ .key = "service", .value = "shutdown" }};
                     try slot.accumulator.reinit(alloc, &tags, 0);
@@ -66,7 +66,7 @@ test "shutdown accumulator pool detaches pending and armed slot deadlines" {
                 }
                 pool.halt(io);
                 pool.halt(io);
-                try testing.expectError(error.Stopped, pool.acquire(io, 0));
+                try testing.expectError(error.Stopped, pool.acquire(io));
                 try testing.expectError(error.Stopped, pool.flushAll(io));
                 try pool.shutdown(io);
                 for (pool.slots) |slot| {

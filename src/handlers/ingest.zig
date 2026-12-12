@@ -41,13 +41,12 @@ pub fn ingestLokiJsonHandler(ctx: *AppContext, r: *httpz.Request, res: *httpz.Re
     const compress = Compression.fromEncoding(encoding) catch
         return ApiError.ContentEncodingNotSupported;
 
-    const uncompressed = compress.uncompress(res.arena, body) catch
+    const decompressed = compress.decompress(res.arena, body) catch
         return ApiError.DecompressFailed;
-    defer res.arena.free(uncompressed);
 
     const params = Params{ .tenantID = ctx.request.tenantID };
 
-    try process(ctx.io, res.arena, ctx, uncompressed, params);
+    try process(ctx.io, res.arena, ctx, decompressed, params);
 
     res.status = 200;
 }
@@ -66,7 +65,7 @@ pub fn process(
     data: []const u8,
     params: Params,
 ) !void {
-    const slot = ctx.accumulatorPool.acquire(ctx.io, data.len) catch
+    const slot = ctx.accumulatorPool.acquire(ctx.io) catch
         return ApiError.FailedToProccess;
     defer ctx.accumulatorPool.release(ctx.io, slot);
 
