@@ -2,7 +2,7 @@ import { render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { expect, test, vi } from "vitest";
 
-import { browserPlatform, HotkeysProvider } from "@/modules/hotkeys";
+import { HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 
 import { pushModBackspace } from "@/tests/events";
@@ -113,6 +113,80 @@ test.each([
       { anchor, focus },
     ]);
     expect(onChange.mock.calls).toEqual([[next], [initial]]);
+    unmount();
+  }
+});
+
+test.each([
+  { key: "(", close: ")", balanced: "(a=1)" },
+  { key: "{", close: "}", balanced: "{a=1}" },
+  { key: '"', close: '"', balanced: 'a="x"' },
+  { key: "'", close: "'", balanced: "a='x'" },
+])("QueryEditor auto-pairs $key in balanced queries", ({ key, close, balanced }) => {
+  for (const initial of ["", balanced]) {
+    const { editor, query, unmount } = renderSelectionEditor(initial);
+    const caret = initial.length;
+    selectSource(editor, caret, caret);
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    editor.dispatchEvent(event);
+    flush();
+
+    const next = initial + key + close;
+    expect(event.defaultPrevented).toBe(true);
+    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+      next,
+      next,
+      { anchor: caret + 1, focus: caret + 1 },
+    ]);
+
+    // undo returns it back to initial
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+    flush();
+    expect([query(), selectionOffsets(editor)]).toEqual([initial, { anchor: caret, focus: caret }]);
+    unmount();
+  }
+});
+
+test.each(["(a=1", "{a=1", 'a="x', "a='x", "(()", ")(", "({)}", "a='", 'a="'])(
+  "QueryEditor does not auto-pair in invalid query %s",
+  (initial) => {
+    const { editor, query, unmount } = renderSelectionEditor(initial);
+    const caret = initial.length;
+    selectSource(editor, caret, caret);
+    const event = new KeyboardEvent("keydown", { key: "(", bubbles: true, cancelable: true });
+    editor.dispatchEvent(event);
+    flush();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(query()).toBe(initial);
+    unmount();
+  },
+);
+
+test.each(["Backspace", "Delete"])("QueryEditor removes empty pairs with %s", (key) => {
+  for (const [initial, caret, next] of [
+    ["(df = 11 ())", 10, "(df = 11 )"],
+    ["()", 1, ""],
+    ["{}", 1, ""],
+    ['""', 1, ""],
+    ["''", 1, ""],
+  ] as const) {
+    const { editor, query, unmount } = renderSelectionEditor(initial);
+    selectSource(editor, caret, caret);
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    editor.dispatchEvent(event);
+    flush();
+    expect(event.defaultPrevented).toBe(true);
+    expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+      next,
+      next,
+      { anchor: caret - 1, focus: caret - 1 },
+    ]);
+
+    // undo returns back to initial
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+    flush();
+    expect([query(), selectionOffsets(editor)]).toEqual([initial, { anchor: caret, focus: caret }]);
     unmount();
   }
 });

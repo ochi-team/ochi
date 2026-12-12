@@ -44,6 +44,67 @@ test("QueryEditor highlight stays 24px tall without moving the editor or source 
   expect(editor.querySelector("[data-selected-start]")!.getBoundingClientRect().height).toBe(24);
 });
 
+test.each([
+  { key: "Backspace", quote: '"', position: "{End}{ArrowLeft}" },
+  { key: "Delete", quote: '"', position: "{Home}{ArrowRight}{ArrowRight}{ArrowRight}" },
+  { key: "Backspace", quote: "'", position: "{End}{ArrowLeft}" },
+  { key: "Delete", quote: "'", position: "{Home}{ArrowRight}{ArrowRight}{ArrowRight}" },
+])(
+  "QueryEditor keeps normal deletion next to an escaped $quote with $key",
+  async ({ key, quote, position }) => {
+    const initial = "a=" + quote + "\\" + quote + quote;
+    const [query, setQuery] = createSignal(initial);
+    render(() => (
+      <HotkeysProvider scope="query" appHotkeys={appHotkeys}>
+        <QueryEditor query={query()} setQuery={setQuery} setInputRef={() => {}} />
+      </HotkeysProvider>
+    ));
+    const editor = page.getByRole("textbox", { name: "LOQL query" });
+    await editor.click();
+    await userEvent.keyboard(position);
+    await userEvent.keyboard(`{${key}}{${key}}`);
+
+    const expected = "a=" + quote + quote;
+    expect([untrack(query), editor.element().textContent]).toEqual([expected, expected]);
+  },
+);
+
+test.each([
+  { initial: "(df = 11 ()", anchor: 10, focus: 10, backspace: "(df = 11 )", forwardDelete: "(df = 11 (" },
+  { initial: "{()", anchor: 2, focus: 2, backspace: "{)", forwardDelete: "{(" },
+  { initial: "'()", anchor: 2, focus: 2, backspace: "')", forwardDelete: "'(" },
+  { initial: ")(()", anchor: 3, focus: 3, backspace: ")()", forwardDelete: ")((" },
+  { initial: "({)}()", anchor: 5, focus: 5, backspace: "({)})", forwardDelete: "({)}(" },
+  { initial: "(x)", anchor: 1, focus: 1, backspace: "x)", forwardDelete: "()" },
+  { initial: "(}", anchor: 1, focus: 1, backspace: "}", forwardDelete: "(" },
+  { initial: "()", anchor: 0, focus: 2, backspace: "", forwardDelete: "" },
+  { initial: "()", anchor: 0, focus: 0, backspace: "()", forwardDelete: ")" },
+  { initial: "()", anchor: 2, focus: 2, backspace: "(", forwardDelete: "()" },
+])(
+  "QueryEditor keeps normal deletion for %j",
+  async ({ initial, anchor, focus, backspace, forwardDelete }) => {
+    for (const { key, expected } of [
+      { key: "Backspace", expected: backspace },
+      { key: "Delete", expected: forwardDelete },
+    ]) {
+      const [query, setQuery] = createSignal(initial);
+      const { unmount } = render(() => (
+        <HotkeysProvider scope="query" appHotkeys={appHotkeys}>
+          <QueryEditor query={query()} setQuery={setQuery} setInputRef={() => {}} />
+        </HotkeysProvider>
+      ));
+      const editor = page.getByRole("textbox", { name: "LOQL query" });
+      await editor.click();
+      await userEvent.keyboard("{Home}" + "{ArrowRight}".repeat(anchor));
+      await userEvent.keyboard("{Shift>}" + "{ArrowRight}".repeat(focus - anchor) + "{/Shift}");
+      await userEvent.keyboard(`{${key}}`);
+
+      expect([untrack(query), editor.element().textContent]).toEqual([expected, expected]);
+      unmount();
+    }
+  },
+);
+
 test.each(["{Enter}", "{Shift>}{Enter}{/Shift}"])(
   "QueryEditor ignores native line-break input: %s",
   async (keys) => {

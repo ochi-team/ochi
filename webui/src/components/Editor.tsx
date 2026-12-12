@@ -3,7 +3,12 @@ import { Show, createEffect, createSignal, onSettled } from "solid-js";
 import { useHotkey } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 import { removeQueryNode } from "@/modules/queryRemoval";
-import { parseQuerySyntax, queryTargetAt, type QuerySourceRange } from "@/modules/querySyntax";
+import {
+  parseQuerySyntax,
+  queryTargetAt,
+  scanQuery,
+  type QuerySourceRange,
+} from "@/modules/querySyntax";
 
 interface CloseControl {
   expression: string;
@@ -245,12 +250,37 @@ function handleKeyDown(
   if (state.composing || event.isComposing || event.altKey) return;
 
   if (!event.metaKey && !event.ctrlKey) {
-    const pair = surroundPair(event.key);
     const saved = captureSelection(editor);
-    if (!pair || !saved || saved.anchor === saved.focus) return;
+    if (!saved) return;
 
-    event.preventDefault();
     const source = editor.textContent ?? "";
+    if (event.key === "Backspace" || event.key === "Delete") {
+      handleDeletion(editor, event, saved, source, state, setValue);
+      return;
+    }
+
+    const pair = getMatchingSurround(event.key);
+    if (!pair) return;
+
+    // type a key and its matching pair if the brackets state is valid
+    if (saved.anchor === saved.focus) {
+      if (event.key !== pair[0] || !hasMatchingDelimiters(source)) return;
+
+      event.preventDefault();
+      const caret = saved.focus;
+      state.editSnapshot = captureState(editor);
+      updateValue(
+        editor,
+        state,
+        setValue,
+        source.slice(0, caret) + pair[0] + pair[1] + source.slice(caret),
+        { anchor: caret + 1, focus: caret + 1 },
+      );
+      return;
+    }
+
+    // text selected, surround pair
+    event.preventDefault();
     const start = Math.min(saved.anchor, saved.focus);
     const end = Math.max(saved.anchor, saved.focus);
     const value =
@@ -274,7 +304,69 @@ function handleKeyDown(
   restoreHistory(editor, state, setValue, isRedoKey);
 }
 
-function surroundPair(key: string): readonly [string, string] | null {
+function handleDeletion(
+  editor: HTMLElement,
+  event: KeyboardEvent,
+  saved: SourceSelection,
+  source: string,
+  state: EditorState,
+  setValue: EditorProps["setValue"],
+) {
+  // visual text deletion, default behaviour
+  if (saved.anchor !== saved.focus) return;
+
+  const caret = saved.focus;
+  // deletes both brackets only when inside e.g. (|)
+  const pair = getMatchingSurround(source[caret - 1] ?? "");
+  if (
+    !pair ||
+    source[caret - 1] !== pair[0] ||
+    source[caret] !== pair[1] ||
+    !hasMatchingDelimiters(source)
+  )
+    return;
+
+  if (
+    pair[0] === pair[1] &&
+    // the caret must be not just in between quotes,
+    // but it must be a valid single empty literal
+    !scanQuery(source).some(
+      (token) => token.kind === "literal" && token.start === caret - 1 && token.end === caret + 1,
+    )
+  )
+    return;
+
+  event.preventDefault();
+  state.editSnapshot = captureState(editor);
+  updateValue(editor, state, setValue, source.slice(0, caret - 1) + source.slice(caret + 1), {
+    anchor: caret - 1,
+    focus: caret - 1,
+  });
+}
+
+function hasMatchingDelimiters(source: string): boolean {
+  const stack: string[] = [];
+  let quote: string | null = null;
+
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (quote) {
+      // escaped quotes do not close strings, skip the next symbol
+      if (char === "\\") i++;
+      else if (char === quote) quote = null;
+      continue;
+    }
+
+    if (char === '"' || char === "'") quote = char;
+    else if (char === "(") stack.push(")");
+    else if (char === "{") stack.push("}");
+    else if ((char === ")" || char === "}") && stack.pop() !== char) return false;
+  }
+
+  return quote === null && stack.length === 0;
+}
+
+function getMatchingSurround(key: string): readonly [string, string] | null {
   switch (key) {
     case "(":
     case ")":
