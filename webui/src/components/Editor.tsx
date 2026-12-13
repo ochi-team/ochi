@@ -262,12 +262,31 @@ function handleKeyDown(
     const pair = getMatchingSurround(event.key);
     if (!pair) return;
 
-    // type a key and its matching pair if the brackets state is valid
+    // only handle pairs when all brackets are valid
     if (saved.anchor === saved.focus) {
-      if (event.key !== pair[0] || !hasMatchingDelimiters(source)) return;
+      if (!hasMatchingDelimiters(source)) return;
 
-      event.preventDefault();
       const caret = saved.focus;
+      if (
+        event.key === pair[1] &&
+        source[caret] === event.key &&
+        (pair[0] !== pair[1] ||
+          // a quote can be skipped only at a literal end, not at an opening or escaped quote
+          scanQuery(source).some(
+            (token) => token.kind === "literal" && token.start < caret && token.end === caret + 1,
+          ))
+      ) {
+        // matching pair, just move the caret
+        event.preventDefault();
+        restoreSelection(editor, { anchor: caret + 1, focus: caret + 1 });
+        return;
+      }
+
+      // closer with no matching character ahead keeps native insertion.
+      if (event.key !== pair[0]) return;
+
+      // complete an open bracket
+      event.preventDefault();
       state.editSnapshot = captureState(editor);
       updateValue(
         editor,
@@ -279,7 +298,7 @@ function handleKeyDown(
       return;
     }
 
-    // text selected, surround pair
+    // a brackets pair surrounds selected text
     event.preventDefault();
     const start = Math.min(saved.anchor, saved.focus);
     const end = Math.max(saved.anchor, saved.focus);
@@ -360,7 +379,8 @@ function hasMatchingDelimiters(source: string): boolean {
     if (char === '"' || char === "'") quote = char;
     else if (char === "(") stack.push(")");
     else if (char === "{") stack.push("}");
-    else if ((char === ")" || char === "}") && stack.pop() !== char) return false;
+    else if (char === "[") stack.push("]");
+    else if ((char === ")" || char === "}" || char === "]") && stack.pop() !== char) return false;
   }
 
   return quote === null && stack.length === 0;

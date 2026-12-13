@@ -4,6 +4,8 @@ Run tests using `pnpm test:a` or `pnpm test:a:verbose`.
 
 Add tests only for new or changed runtime behavior not already covered. Prefer updating existing assertions over adding test cases. Do not add tests for type-only changes, renames, or behavior-preserving refactors; run existing coverage and type checks instead. For bugs, reproduce the failure with a test before fixing it.
 
+For events handler tests, use browser tests with real keyboard input (`userEvent.keyboard`). Synthetic `dispatchEvent` calls do not perform default browser outcomes. Do not use unchanged text or `defaultPrevented` alone to prove it.
+
 # Code style
 
 Prefer external functions when possible:
@@ -21,6 +23,7 @@ const first = operandAt(index);
 ```
 
 Prefer pre-defined variables instead of branching:
+
 ```ts
 // BAD
 expect(target ? source.slice(target.start, target.end) : null).toBe(
@@ -35,24 +38,26 @@ expect(actual).toBe(expected);
 ```
 
 Prefer branching over ternary operator:
+
 ```ts
 // BAD
 const node = saved
-    ?
-    queryTargetAt(selected, saved.focus)
-    :
-    null;
+  ?
+  queryTargetAt(selected, saved.focus)
+  :
+  null;
 highlightSource(editor, node);
 // GOOD
 if (saved) {
-    const node = queryTargetAt(selectd, saved.focus);
-    highlightSource(editor, node);
+  const node = queryTargetAt(selectd, saved.focus);
+  highlightSource(editor, node);
 } else {
-    highlightSource(editor, null);
+  highlightSource(editor, null);
 }
 ```
 
 Red flags:
+
 - Test css only when it represents the state, never test if it's about style
 
 # Style

@@ -70,7 +70,13 @@ test.each([
 );
 
 test.each([
-  { initial: "(df = 11 ()", anchor: 10, focus: 10, backspace: "(df = 11 )", forwardDelete: "(df = 11 (" },
+  {
+    initial: "(df = 11 ()",
+    anchor: 10,
+    focus: 10,
+    backspace: "(df = 11 )",
+    forwardDelete: "(df = 11 (",
+  },
   { initial: "{()", anchor: 2, focus: 2, backspace: "{)", forwardDelete: "{(" },
   { initial: "'()", anchor: 2, focus: 2, backspace: "')", forwardDelete: "'(" },
   { initial: ")(()", anchor: 3, focus: 3, backspace: ")()", forwardDelete: ")((" },
@@ -102,6 +108,56 @@ test.each([
       expect([untrack(query), editor.element().textContent]).toEqual([expected, expected]);
       unmount();
     }
+  },
+);
+
+test.each([
+  { source: "[-5m, now] {}", key: "}", expectedPairing: true },
+  { source: "({a=1})", key: ")", expectedPairing: true },
+  { source: 'a=""', key: '"', expectedPairing: true },
+  { source: "a='x'", key: "'", expectedPairing: true },
+  { source: 'a="x\\\"y"', key: '"', expectedPairing: true },
+  { source: "{}", key: "}", expectedPairing: true },
+  { source: "{}", key: ")", expectedPairing: false },
+  { source: 'a="x', key: '"', expectedPairing: false },
+  { source: "{}}", key: "}", expectedPairing: false },
+  { source: "({)}", key: "}", expectedPairing: false },
+  { source: "[) {}", key: "}", expectedPairing: false },
+  { source: 'a="{}', key: "}", expectedPairing: false },
+])(
+  "QueryEditor types $key before the last character in $source",
+  async ({ source, key, expectedPairing }) => {
+    const [query, setQuery] = createSignal(source);
+    render(() => (
+      <HotkeysProvider scope="query" appHotkeys={appHotkeys}>
+        <QueryEditor query={query()} setQuery={setQuery} setInputRef={() => {}} />
+      </HotkeysProvider>
+    ));
+    const editor = page.getByRole("textbox", { name: "LOQL query" });
+    await editor.click();
+    await userEvent.keyboard("{End}{ArrowLeft}");
+    await userEvent.keyboard(key);
+
+    const selection = document.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(editor.element());
+    range.setEnd(selection.focusNode!, selection.focusOffset);
+
+    const expected =
+      source.slice(0, source.length - 1) +
+      (expectedPairing ? "" : key) +
+      source.slice(source.length - 1);
+    expect({
+      query: untrack(query),
+      text: editor.element().textContent,
+      caret: range.toString().length,
+      collapsed: selection.isCollapsed,
+    }).toEqual({
+      query: expected,
+      text: expected,
+      caret: source.length,
+      collapsed: true,
+    });
   },
 );
 

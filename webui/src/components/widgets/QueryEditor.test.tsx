@@ -163,6 +163,22 @@ test.each(["(a=1", "{a=1", 'a="x', "a='x", "(()", ")(", "({)}", "a='", 'a="'])(
   },
 );
 
+test.each([
+  { source: 'a="x"', caret: 2 },
+  { source: 'a="x\\\"y"', caret: 5 },
+])("QueryEditor does not skip opening or escaped quotes: %j", ({ source, caret }) => {
+  const { editor, query } = renderSelectionEditor(source);
+  selectSource(editor, caret, caret);
+  editor.dispatchEvent(new KeyboardEvent("keydown", { key: '"', bubbles: true, cancelable: true }));
+  flush();
+  const next = source.slice(0, caret) + '""' + source.slice(caret);
+  expect([query(), editor.textContent, selectionOffsets(editor)]).toEqual([
+    next,
+    next,
+    { anchor: caret + 1, focus: caret + 1 },
+  ]);
+});
+
 test.each(["Backspace", "Delete"])("QueryEditor removes empty pairs with %s", (key) => {
   for (const [initial, caret, next] of [
     ["(df = 11 ())", 10, "(df = 11 )"],
