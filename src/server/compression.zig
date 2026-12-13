@@ -10,8 +10,11 @@ pub const Compression = enum(u8) {
 
     pub fn fromEncoding(encoding: []const u8) !Compression {
         const name = std.mem.trim(u8, encoding, " \t");
+
+        if (name.len == 0) return .none;
         if (std.ascii.eqlIgnoreCase(name, "gzip")) return .gzip;
         if (std.ascii.eqlIgnoreCase(name, "snappy")) return .snappy;
+
         return error.CompressingNotSupported;
     }
 
