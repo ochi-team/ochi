@@ -1,7 +1,10 @@
 import { createMemo, createSignal, onSettled } from "solid-js";
+import type { QuerySyntaxErrorLoc } from "@/client/query";
 
 import { queryTimeRangeRegex } from "@/modules/query";
 import { loadQueryHistory, pushQueryHistory } from "@/modules/queryHistory";
+
+import QueryError from "./QueryError";
 
 import Keycap from "@/components/Keycap";
 import { HotkeysProvider, useHotkey, useHotkeyLabel } from "@/modules/hotkeys";
@@ -20,6 +23,7 @@ interface QueryProps {
   setQuery: (value: string) => void;
 
   runQuery: () => Promise<string | undefined>;
+  syntaxErrors?: readonly QuerySyntaxErrorLoc[];
 }
 
 export default function Query(props: QueryProps) {
@@ -64,16 +68,21 @@ function QueryControls(props: QueryProps) {
   return (
     <section
       aria-label="Query controls"
-      class="flex min-h-32 shrink-0 flex-col gap-ds-12 border-b border-gray-6 bg-gray-2 px-ds-16 py-ds-12"
+      class="flex min-h-40 shrink-0 flex-col gap-ds-10 border-b border-gray-6 bg-gray-2 px-ds-16 py-ds-12"
     >
       <form
-        class="flex h-[64px] shrink-0 items-center gap-ds-12"
+        class="flex h-16 shrink-0 items-center gap-ds-12"
         onSubmit={(event) => {
           event.preventDefault();
           return run();
         }}
       >
-        <QueryEditor query={props.query} setQuery={props.setQuery} setInputRef={setInput} />
+        <QueryEditor
+          query={props.query}
+          setQuery={props.setQuery}
+          setInputRef={setInput}
+          syntaxErrors={props.syntaxErrors}
+        />
         <button
           type="submit"
           disabled={!props.query.trim() || running()}
@@ -86,6 +95,7 @@ function QueryControls(props: QueryProps) {
           <Keycap label={runLabel()} />
         </button>
       </form>
+      <QueryError input={input()} syntaxErrors={props.syntaxErrors} />
       <div class="flex h-7 items-center gap-ds-8">
         <QueryTimePresets
           range={props.range}

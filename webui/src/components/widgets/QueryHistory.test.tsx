@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { expect, test, vi } from "vitest";
 
-import { HotkeysProvider, useHotkey } from "@/modules/hotkeys";
+import { HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 import QueryHistory from "./QueryHistory";
 

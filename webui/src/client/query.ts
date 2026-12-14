@@ -1,3 +1,5 @@
+import { config } from "@/config";
+
 export type JsonValue =
   | string
   | number
@@ -9,7 +11,6 @@ export type LogEntry = Record<string, JsonValue>;
 
 type QueryResponse = {
   lines: LogEntry[];
-  status: number;
 };
 
 export type QuerySyntaxErrorLoc = {
@@ -34,7 +35,7 @@ type QueryLogsParams = {
   tenantID?: string;
 };
 
-const queryEndpoint = `${import.meta.env.OCHI_HOST ?? ""}/query`;
+const queryEndpoint = `${config.ochiHost}/query`;
 
 export function buildLoqlQuery(timeRangeQueryToken: string, query: string): string {
   return `[${timeRangeQueryToken}, now] ${query}`;
@@ -67,13 +68,55 @@ export async function queryLogs(params: QueryLogsParams): Promise<QueryResponse>
   return parseQueryLogsResponse(await response.json());
 }
 
-function parseQueryLogsResponse(obj: object): QueryResponse {
-  return {
-    lines: [],
-    status: 1,
-  };
+// TODO: this takes a lot of effert to cast an unknown json object.
+// all the known solutions either require a huge bundle size
+// OR carry a huge toolchain like typia with go compiler.
+// we can create a small solution based on ts and codegen.
+function parseQueryLogsResponse(obj: unknown): QueryResponse {
+  if (!obj || typeof obj !== "object" || !("lines" in obj) || !Array.isArray(obj.lines)) {
+    throw new Error("Invalid query response");
+  }
+  for (const line of obj.lines) {
+    if (!line || typeof line !== "object") {
+      throw new Error("Invalid log entry");
+    }
+  }
+  return { lines: obj.lines };
 }
 
-function parseQueryErrorResponse(obj: object): Error {
-  return new Error("unexpected error");
+function parseQueryErrorResponse(obj: unknown): Error {
+  if (
+    obj &&
+    typeof obj === "object" &&
+    "code" in obj &&
+    obj.code === "QUERY_SYNTAX" &&
+    "meta" in obj &&
+    obj.meta &&
+    typeof obj.meta === "object" &&
+    "locs" in obj.meta &&
+    Array.isArray(obj.meta.locs) &&
+    obj.meta.locs.length > 0 &&
+    obj.meta.locs.every(isQuerySyntaxErrorLoc)
+  ) {
+    return new QuerySyntaxError(obj.meta.locs);
+  }
+
+  return new Error("Unexpected error");
+}
+
+function isQuerySyntaxErrorLoc(loc: unknown): loc is QuerySyntaxErrorLoc {
+  return (
+    !!loc &&
+    typeof loc === "object" &&
+    "line" in loc &&
+    typeof loc.line === "number" &&
+    Number.isInteger(loc.line) &&
+    loc.line > 0 &&
+    "col" in loc &&
+    typeof loc.col === "number" &&
+    Number.isInteger(loc.col) &&
+    loc.col > 0 &&
+    "msg" in loc &&
+    typeof loc.msg === "string"
+  );
 }

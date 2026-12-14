@@ -156,6 +156,29 @@
   }
 }
 
+[data-query-error] {
+  position: relative;
+  display: inline-block;
+  min-width: 8px;
+  height: 22px;
+  border-bottom: 2px solid var(--color-status-error-border);
+  border-radius: 2px;
+  background: var(--color-dark-destructive);
+  color: var(--color-status-error-border);
+  line-height: 20px;
+}
+
+[data-query-error]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 8px;
+  height: 5px;
+  background: var(--color-status-error-border);
+  clip-path: polygon(0 100%, 50% 0, 100% 100%);
+}
+
 @utility bg-query-glow {
   background-image: radial-gradient(
     circle farthest-corner at 50% 40% in oklab,

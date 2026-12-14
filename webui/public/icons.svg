@@ -8,4 +8,8 @@
   <symbol id="history" viewBox="0 0 14 14">
     <path d="M2 6a5 5 0 1 1 .8 4M2 2v4h4M7 4v3l2 1" fill="none" stroke="currentColor" stroke-width="1.2"/>
   </symbol>
+  <symbol id="error" viewBox="0 0 16 16">
+    <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/>
+    <path d="M8 4.5v4M8 10.5v1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  </symbol>
 </svg>

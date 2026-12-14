@@ -1,4 +1,5 @@
 import { Show, createEffect, createSignal, onSettled } from "solid-js";
+import type { QuerySyntaxErrorLoc } from "@/client/query";
 
 import { useHotkey } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
@@ -22,6 +23,7 @@ interface EditorProps {
   setInputRef: (input: HTMLElement) => void;
   label: string;
   placeholder: string;
+  syntaxErrors?: readonly QuerySyntaxErrorLoc[];
 }
 
 interface EditorState {
@@ -32,6 +34,7 @@ interface EditorState {
   editSnapshot: EditorSnapshot | null;
   undo: EditorEdit[];
   redo: EditorEdit[];
+  syntaxErrors: readonly QuerySyntaxErrorLoc[];
 }
 
 export default function Editor(props: EditorProps) {
@@ -64,6 +67,7 @@ export default function Editor(props: EditorProps) {
     editSnapshot: null,
     undo: [],
     redo: [],
+    syntaxErrors: [],
   };
 
   useHotkey(
@@ -90,8 +94,15 @@ export default function Editor(props: EditorProps) {
   });
 
   createEffect(
-    () => props.value,
-    (value) => syncValue(editor, state, value),
+    () => ({ value: props.value, syntaxErrors: props.syntaxErrors ?? [] }),
+    ({ value, syntaxErrors }) => {
+      const changed =
+        state.syntaxErrors !== syntaxErrors &&
+        (state.syntaxErrors.length > 0 || syntaxErrors.length > 0);
+      state.syntaxErrors = syntaxErrors;
+      syncValue(editor, state, value);
+      if (changed && !state.composing) renderSource(editor, state, value, syntaxSpans(value));
+    },
   );
 
   return (
@@ -104,6 +115,7 @@ export default function Editor(props: EditorProps) {
         contenteditable="plaintext-only"
         role="textbox"
         aria-label={props.label}
+        aria-invalid={String(!!props.syntaxErrors?.length) as "true" | "false"}
         aria-placeholder={props.placeholder}
         data-placeholder={props.placeholder}
         onCompositionStart={() => {
@@ -139,7 +151,7 @@ export default function Editor(props: EditorProps) {
 
           updateValue(editor, state, props.setValue, editor.textContent ?? "");
         }}
-        class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 leading-24 whitespace-pre text-gray-12 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
+        class="max-h-full min-w-0 flex-1 overflow-auto bg-transparent font-mono text-13 leading-24 whitespace-pre text-gray-11 outline-none! empty:before:pointer-events-none empty:before:text-gray-11 empty:before:content-[attr(data-placeholder)]"
         spellcheck="false"
       />
       <Show when={closeControl()}>
@@ -423,21 +435,25 @@ function restoreHistory(
 }
 
 export interface EditorSpan extends QuerySourceRange {
-  role: "key" | "operator" | "value" | "and" | "or" | "group-open" | "group-close";
+  role?: "key" | "operator" | "value" | "and" | "or" | "group-open" | "group-close";
   class?: string;
 }
 
 function syntaxSpans(query: string): EditorSpan[] {
-  const pending = [...parseQuerySyntax(query).roots];
+  const syntax = parseQuerySyntax(query);
+  const pending = [...syntax.roots];
   const spans: EditorSpan[] = [];
+  for (const region of syntax.regions) {
+    if (region.kind === "timeRange") spans.push({ ...region, class: TIME_REGION_CLASS });
+  }
 
   while (pending.length) {
     const node = pending.pop()!;
     if (node.kind === "comparison") {
       spans.push(
-        { ...node.key, role: "key", class: "text-dark-accent-foreground" },
+        { ...node.key, role: "key", class: KEY_SPAN_CLASS },
         { ...node.operator, role: "operator" },
-        { ...node.value, role: "value" },
+        { ...node.value, role: "value", class: VALUE_SPAN_CLASS },
       );
     } else if (node.kind === "group") {
       // draw group open/close nodes in a designated spans
@@ -475,7 +491,7 @@ function renderSource(
 
     const element = document.createElement("span");
     //  data-query-role attr
-    element.dataset.queryRole = span.role;
+    if (span.role) element.dataset.queryRole = span.role;
     element.dataset.sourceStart = String(span.start);
     element.dataset.sourceEnd = String(span.end);
     element.textContent = value.slice(span.start, span.end);
@@ -491,6 +507,7 @@ function renderSource(
 
   const selection = captureSelection(root);
   root.replaceChildren(fragment);
+  markSyntaxErrors(root, value, state.syntaxErrors);
   if (selection) restoreSelection(root, selection);
 }
 
@@ -545,6 +562,60 @@ function restoreSelection(root: HTMLElement, saved: SourceSelection): void {
   const focus = sourcePosition(root, saved.focus);
 
   selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+}
+
+function markSyntaxErrors(
+  root: HTMLElement,
+  source: string,
+  errors: readonly QuerySyntaxErrorLoc[],
+) {
+  const marked = new Set<number>();
+  for (const error of errors) {
+    const offset = locationOffset(source, error.line, error.col);
+    if (marked.has(offset)) continue;
+
+    marked.add(offset);
+    const start = sourcePosition(root, offset);
+    const char = String.fromCodePoint(source.codePointAt(offset) ?? 0);
+    const end = sourcePosition(root, Math.min(source.length, offset + char.length));
+
+    const range = root.ownerDocument.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    const mark = root.ownerDocument.createElement("span");
+    mark.dataset.queryError = "";
+    mark.title = error.msg;
+    mark.append(range.extractContents());
+    range.insertNode(mark);
+  }
+}
+
+export function focusEditorLocation(root: HTMLElement, line: number, col: number) {
+  const source = root.textContent ?? "";
+  const offset = locationOffset(source, line, col);
+  root.focus();
+  const char = String.fromCodePoint(source.codePointAt(offset) ?? 0);
+  const end = offset + char.length;
+  restoreSelection(root, { anchor: offset, focus: Math.min(end, source.length) });
+  const position = sourcePosition(root, offset);
+  position.node.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+// expects 1-based line and column
+function locationOffset(source: string, line: number, col: number) {
+  const lines = source.split("\n");
+  let offset = lines.slice(0, line - 1).join("\n").length;
+
+  // next line starts with \n, it's +1 offset
+  if (line > 1) offset += 1;
+  let bytes = 0;
+
+  for (const char of lines[line - 1] ?? "") {
+    if (bytes >= col - 1) break;
+    bytes += new TextEncoder().encode(char).length;
+    offset += char.length;
+  }
+  return Math.min(offset, source.length);
 }
 
 function sourcePosition(root: HTMLElement, offset: number): { node: Node; offset: number } {
@@ -640,6 +711,9 @@ function highlightSelection(editor: HTMLDivElement, state: EditorState) {
 
 const VIRTUAL_SELECTION_CLASS =
   "inline-block rounded-2 bg-dark-accent py-ds-2 align-top leading-20";
+const TIME_REGION_CLASS = "text-dark-ring";
+const KEY_SPAN_CLASS = "text-dark-accent-foreground";
+const VALUE_SPAN_CLASS = "text-gray-12";
 
 function highlightSource(
   root: HTMLElement,

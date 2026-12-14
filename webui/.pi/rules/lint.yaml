@@ -1,0 +1,5 @@
+command: pnpm lint
+prompt: |
+  fix lint:
+  {{.output}}
+
