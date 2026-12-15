@@ -1,4 +1,5 @@
 import HotkeySheet from "@/components/HotkeySheet";
+import { Link } from "@kobalte/core/link";
 import { config } from "@/config";
 import { Title } from "@solidjs/meta";
 import { createSignal, onCleanup } from "solid-js";
@@ -80,7 +81,7 @@ export default function Home() {
       <header class="flex h-12 shrink-0 items-center gap-ds-24 border-b border-gray-6 bg-gray-2 px-ds-16">
         <img src="/ochi.svg" alt="Ochi" class="h-[47px] w-[104px] object-contain" />
         <span class="ml-auto font-mono text-gray-12">{config.ochiHost}</span>
-        <a
+        <Link
           href="https://ochi.dev/docs/reference/loql/"
           target="_blank"
           rel="noreferrer"
@@ -90,7 +91,7 @@ export default function Home() {
           <span aria-hidden="true" class="text-14">
             ↗
           </span>
-        </a>
+        </Link>
       </header>
       <Query
         query={query()}

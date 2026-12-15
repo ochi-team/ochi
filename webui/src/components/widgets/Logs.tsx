@@ -1,4 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
+import { Alert } from "@kobalte/core/alert";
 import type { JsonValue, LogEntry } from "@/client/query";
 import LogsSkeleton from "./LogsSkeleton";
 
@@ -25,9 +26,9 @@ export default function Logs(props: LogsProps) {
     <Show when={!props.pending} fallback={<LogsSkeleton />}>
       <section aria-label="Logs" class="flex min-h-0 min-w-0 flex-1 flex-col">
         <Show when={props.error}>
-          <p role="alert" class="border-b border-gray-6 px-ds-16 py-ds-12 text-status-error-text">
+          <Alert as="p" class="border-b border-gray-6 px-ds-16 py-ds-12 text-status-error-text">
             {props.error}
-          </p>
+          </Alert>
         </Show>
 
         <div class="min-h-0 flex-1 overflow-auto" tabindex={0}>

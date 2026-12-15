@@ -1,4 +1,6 @@
 import { For } from "solid-js";
+import { Alert } from "@kobalte/core/alert";
+import Button from "@/components/ui/Button";
 import type { QuerySyntaxErrorLoc } from "@/client/query";
 import { focusEditorLocation } from "@/components/Editor";
 
@@ -9,7 +11,7 @@ interface QueryErrorProps {
 
 export default function QueryError(props: QueryErrorProps) {
   return (
-    <div role="alert" class="flex flex-col gap-ds-4 empty:hidden">
+    <Alert class="flex flex-col gap-ds-4 empty:hidden">
       <For each={props.syntaxErrors ?? []}>
         {(loc) => (
           <div class="flex min-h-[30px] shrink-0 flex-wrap items-center gap-ds-10 pl-ds-12 leading-20">
@@ -23,19 +25,19 @@ export default function QueryError(props: QueryErrorProps) {
             </svg>
             <span class="text-13 font-semibold text-status-error-border">Syntax error</span>
             <span class="text-13 text-gray-12">{loc.msg}</span>
-            <button
+            <Button
               type="button"
-              class="min-h-6 rounded-2 pl-ds-6 font-mono text-12 text-gray-11 hover:text-gray-12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-dark-ring"
+              class="pl-ds-6"
               onClick={() => {
                 const editor = props.input;
                 if (editor) focusEditorLocation(editor, loc.line, loc.col);
               }}
             >
               Line {loc.line}, column {loc.col}
-            </button>
+            </Button>
           </div>
         )}
       </For>
-    </div>
+    </Alert>
   );
 }

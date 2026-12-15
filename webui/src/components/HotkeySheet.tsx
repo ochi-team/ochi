@@ -3,6 +3,7 @@ import { formatForDisplay, type HotkeyPlatform, type AppHotkey } from "@tanstack
 import { browserPlatform, HotkeysProvider, useAppHotkeyList, useHotkey } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 import { useDismiss } from "@/modules/dialog";
+import Button from "@/components/ui/Button";
 
 function hotkeysByScope(hostKeyList: AppHotkey[], platform: HotkeyPlatform) {
   const scopes = new Map<string, { name: string; group?: string; label: string }[]>();
@@ -52,17 +53,17 @@ function Sheet(props: { close: () => void; root: () => HTMLElement | undefined }
     >
       <header class="flex h-[52px] shrink-0 items-center justify-between border-b border-gray-3 px-ds-16">
         <h2 class="text-14 leading-18 font-semibold">Keyboard shortcuts</h2>
-        <button
+        <Button
+          variant="icon"
           ref={(el) => {
             closeButton = el;
           }}
           type="button"
           aria-label="Close"
-          class="flex size-6 items-center justify-center rounded-3 text-[18px] leading-22 hover:bg-gray-3"
           onClick={() => props.close()}
         >
           ×
-        </button>
+        </Button>
       </header>
       <For each={groups()}>
         {(group) => (
@@ -100,22 +101,17 @@ export default function HotkeySheet() {
       }}
       class="fixed right-ds-20 bottom-ds-20 z-20"
     >
-      <button
+      <Button
+        variant="help"
         type="button"
         aria-label="Keyboard shortcuts"
         aria-haspopup="dialog"
         aria-expanded={open() ? "true" : "false"}
         aria-controls="keyboard-shortcuts"
         onClick={() => setOpen((prev) => !prev)}
-        class={[
-          "flex size-8 items-center justify-center rounded-99 border text-16 leading-20 font-semibold hover:border-dark-ring hover:bg-dark-accent hover:text-dark-accent-foreground",
-          open()
-            ? "border-dark-ring bg-dark-accent text-dark-accent-foreground"
-            : "border-gray-6 bg-gray-2 text-gray-11",
-        ]}
       >
         ?
-      </button>
+      </Button>
       <Show when={open()}>
         <HotkeysProvider scope="hotkeys" exclusive>
           <Sheet close={close} root={() => root} />

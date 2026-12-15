@@ -1,4 +1,5 @@
 import { For } from "solid-js";
+import ToggleButton from "@/components/ui/ToggleButton";
 
 interface QueryTimePresetsProps {
   range: string;
@@ -17,21 +18,13 @@ export default function QueryTimePresets(props: QueryTimePresetsProps) {
       <span class="pr-ds-4">Time</span>
       <For each={presets}>
         {(preset) => (
-          <button
+          <ToggleButton
             disabled={!props.queryHasRangeToReplace}
-            class={[
-              "h-7 rounded-6 border border-gray-6 px-ds-10 text-16",
-              {
-                "hover:bg-gray-3": props.queryHasRangeToReplace,
-                "border-dark-ring bg-dark-accent text-dark-accent-foreground":
-                  props.range === `-${preset}`,
-              },
-            ]}
-            aria-pressed={props.range === `-${preset}` ? "true" : "false"}
-            onClick={() => props.setRange(`-${preset}`)}
+            pressed={props.range === `-${preset}`}
+            onChange={() => props.setRange(`-${preset}`)}
           >
             {preset}
-          </button>
+          </ToggleButton>
         )}
       </For>
     </>

@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal, type Setter } from "solid-js";
+import { Button } from "@kobalte/core/button";
 
-import Keycap from "@/components/Keycap";
+import Keycap from "@/components/ui/Keycap";
 import { HotkeysProvider, useHotkey, useHotkeyLabel } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 import { useDismiss } from "@/modules/dialog";
@@ -57,7 +58,7 @@ function HistoryItems(props: HistoryItemsProps) {
     >
       <For each={props.history} fallback={<p>No query history</p>}>
         {(query, index) => (
-          <button
+          <Button
             type="button"
             role="option"
             aria-selected={props.selected === index() ? "true" : "false"}
@@ -69,7 +70,7 @@ function HistoryItems(props: HistoryItemsProps) {
             onClick={() => props.select(query)}
           >
             {query}
-          </button>
+          </Button>
         )}
       </For>
     </div>

@@ -6,7 +6,8 @@ import { loadQueryHistory, pushQueryHistory } from "@/modules/queryHistory";
 
 import QueryError from "./QueryError";
 
-import Keycap from "@/components/Keycap";
+import Keycap from "@/components/ui/Keycap";
+import Button from "@/components/ui/Button";
 import { HotkeysProvider, useHotkey, useHotkeyLabel } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 import QueryHistory from "@/components/widgets/QueryHistory";
@@ -83,17 +84,18 @@ function QueryControls(props: QueryProps) {
           setInputRef={setInput}
           syntaxErrors={props.syntaxErrors}
         />
-        <button
+        <Button
+          variant="primary"
           type="submit"
           disabled={!props.query.trim() || running()}
-          class="group flex h-9 w-36 shrink-0 items-center justify-center gap-ds-8 rounded-6 border border-gray-6 bg-dark-primary text-dark-primary-foreground enabled:border-dark-primary enabled:hover:brightness-110 disabled:bg-gray-3 disabled:text-gray-11 disabled:opacity-45"
+          class="w-36"
         >
           <svg aria-hidden="true" width="12" height="12" class="shrink-0">
             <use href="/icons.svg#play" />
           </svg>
           <span class="text-14 font-medium">{running() ? "Running" : "Run"}</span>
           <Keycap label={runLabel()} />
-        </button>
+        </Button>
       </form>
       <QueryError input={input()} syntaxErrors={props.syntaxErrors} />
       <div class="flex h-7 items-center gap-ds-8">
