@@ -7,6 +7,8 @@ const flate = std.compress.flate;
 
 pub const nameUnknown = "unknown";
 
+// TODO: it accumulates a lot of data, RSS grows up to GiBs,
+// find why and fix
 const PprofAllocator = @import("PprofAllocator.zig");
 
 // TODO: it's fake interning, perhaps worth implementing a better version

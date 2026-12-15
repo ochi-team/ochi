@@ -1,4 +1,5 @@
 .git/
+.zig-cache/
 .github/
 .claude/
 .ochi/
