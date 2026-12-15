@@ -1,0 +1,87 @@
+import { render, screen, within } from "@solidjs/testing-library";
+import { flush } from "solid-js";
+import { expect, test } from "vitest";
+import Logs from "./Logs";
+
+test("logs group UTC dates and show time, severity, message and fields", () => {
+  render(() => (
+    <Logs
+      pending={false}
+      error=""
+      lines={[
+        {
+          _time: "2026-12-12T14:07:06.482Z",
+          level: "info",
+          _msg: "request completed",
+          status: "200",
+        },
+        { _time: "2026-12-12T14:07:05Z", severity: "ERROR", _msg: "upstream timeout" },
+        { _time: "2026-12-11T23:59:59.999Z", _msg: "checkpoint saved" },
+      ]}
+    />
+  ));
+  flush();
+  const table = screen.getByRole("table", { name: "Log entries" });
+  const groups = within(table).getAllByRole("rowgroup").slice(1);
+  expect(groups.map((group) => within(group).getByRole("rowheader").textContent)).toEqual([
+    "12 Dec 2026",
+    "11 Dec 2026",
+  ]);
+  expect(
+    groups.map((group) =>
+      within(group)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ),
+  ).toEqual([
+    [
+      "14:07:06.482",
+      "INFO",
+      "request completed status=200",
+      "14:07:05.000",
+      "ERROR",
+      "upstream timeout",
+    ],
+    ["23:59:59.999", "", "checkpoint saved"],
+  ]);
+});
+
+test.each([
+  { pending: false, status: "Showing 0 logs" },
+  { pending: true, status: "Running" },
+])("logs state: $status", ({ pending, status }) => {
+  render(() => <Logs lines={[]} pending={pending} error="" />);
+  flush();
+  expect(screen.getByText("No logs")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe(status);
+});
+
+test("logs retain unknown timestamps and render data as text", () => {
+  render(() => (
+    <Logs
+      pending={false}
+      error="Request failed"
+      lines={[
+        {
+          _time: "invalid",
+          level: "CUSTOM LEVEL",
+          _msg: "<script>alert(1)</script>",
+          data: "ok",
+        },
+        { _msg: "no timestamp", count: 0, success: false },
+      ]}
+    />
+  ));
+  flush();
+  expect(screen.getByRole("alert").textContent).toBe("Request failed");
+  expect(screen.getByRole("rowheader").textContent).toBe("");
+  expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "invalid",
+    "CUSTOM LEVEL",
+    "<script>alert(1)</script> data=ok",
+    "",
+    "",
+    "no timestamp count=0 success=false",
+  ]);
+  expect(document.querySelector("script")).toBeNull();
+});

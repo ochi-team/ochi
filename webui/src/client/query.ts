@@ -1,12 +1,6 @@
 import { config } from "@/config";
 
-export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+export type JsonValue = string | number | boolean;
 export type LogEntry = Record<string, JsonValue>;
 
 type QueryResponse = {
@@ -36,10 +30,6 @@ type QueryLogsParams = {
 };
 
 const queryEndpoint = `${config.ochiHost}/query`;
-
-export function buildLoqlQuery(timeRangeQueryToken: string, query: string): string {
-  return `[${timeRangeQueryToken}, now] ${query}`;
-}
 
 export async function queryLogs(params: QueryLogsParams): Promise<QueryResponse> {
   const response = await fetch(queryEndpoint, {
