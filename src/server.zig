@@ -182,6 +182,9 @@ fn startServer(
             .max_conn = @intCast(conf.app.maxConnections),
             .retain_allocated_bytes = 4 * 1024 * 1024,
         },
+        .request = .{
+            .max_body_size = conf.app.maxRequestSize
+        },
     }, &dispatcher);
     defer server.deinit();
     var router = try server.router(.{});

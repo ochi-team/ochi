@@ -918,7 +918,7 @@ pub fn mergeTables(
     if (force and tables.len == 1 and tables[0].inner == .mem) {
         const table = tables[0].inner.mem;
         // should happen only in shutdown
-        Logger.log(.err, "flushing mem table", .{
+        Logger.log(.info, "flushing mem table", .{
             .path = destinationTablePath,
         });
         try self.flushMemTable(io, alloc, table, tables, destinationTablePath, tableKind);
