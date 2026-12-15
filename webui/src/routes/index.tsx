@@ -18,6 +18,7 @@ export default function Home() {
 
   const [lines, setLines] = createSignal<LogEntry[]>([]);
   const [pending, setPending] = createSignal(false);
+  const [elapsedMs, setElapsedMs] = createSignal<number>();
   const [error, setError] = createSignal("");
   const [syntaxErrors, setSyntaxErrors] = createSignal<QuerySyntaxErrorLoc[]>([]);
 
@@ -47,10 +48,12 @@ export default function Home() {
     setPending(true);
     setError("");
     setSyntaxErrors([]);
+    const startedAt = performance.now();
     try {
       const response = await queryLogs({ query: value, signal: request.signal });
       if (request.signal.aborted) return;
 
+      setElapsedMs(Math.round(performance.now() - startedAt));
       setLines(response.lines);
       return value;
     } catch (err) {
@@ -97,7 +100,7 @@ export default function Home() {
         runQuery={runQuery}
         syntaxErrors={syntaxErrors()}
       />
-      <Logs lines={lines()} pending={pending()} error={error()} />
+      <Logs lines={lines()} pending={pending()} error={error()} elapsedMs={elapsedMs()} />
       <HotkeySheet />
     </main>
   );

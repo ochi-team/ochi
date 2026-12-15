@@ -47,12 +47,18 @@ test("logs group UTC dates and show time, severity, message and fields", () => {
 });
 
 test.each([
-  { pending: false, status: "Showing 0 logs" },
-  { pending: true, status: "Running" },
-])("logs state: $status", ({ pending, status }) => {
-  render(() => <Logs lines={[]} pending={pending} error="" />);
+  { pending: false, elapsedMs: undefined, status: "Showing 0 logs" },
+  { pending: false, elapsedMs: 0, status: "Showing 0 logs, executed in 0ms" },
+  { pending: false, elapsedMs: 42, status: "Showing 0 logs, executed in 42ms" },
+  { pending: true, elapsedMs: 42, status: "Running" },
+])("logs state: $status", ({ pending, elapsedMs, status }) => {
+  render(() => <Logs lines={[]} pending={pending} error="" elapsedMs={elapsedMs} />);
   flush();
-  expect(screen.getByText("No logs")).toBeTruthy();
+  if (pending) {
+    expect(screen.queryByText("No logs")).toBeNull();
+  } else {
+    expect(screen.getByText("No logs")).toBeTruthy();
+  }
   expect(screen.getByRole("status").textContent).toBe(status);
 });
 

@@ -1,5 +1,6 @@
 import { createMemo, For, Show } from "solid-js";
 import type { JsonValue, LogEntry } from "@/client/query";
+import LogsSkeleton from "./LogsSkeleton";
 
 const SEVERITY_KEYS = ["level", "lvl", "@level", "severity"];
 
@@ -7,6 +8,7 @@ interface LogsProps {
   lines: LogEntry[];
   pending: boolean;
   error: string;
+  elapsedMs?: number;
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -20,76 +22,75 @@ export default function Logs(props: LogsProps) {
   const groups = createMemo(() => groupLogs(props.lines));
 
   return (
-    <section aria-label="Logs" class="flex min-h-0 min-w-0 flex-1 flex-col">
-      <Show when={props.error}>
-        <p role="alert" class="border-b border-gray-6 px-ds-16 py-ds-12 text-status-error-text">
-          {props.error}
-        </p>
-      </Show>
-
-      <div
-        class="min-h-0 flex-1 overflow-auto"
-        aria-busy={props.pending ? "true" : "false"}
-        tabindex={0}
-      >
-        <Show when={props.lines.length} fallback={<p class="p-ds-16">No logs</p>}>
-          <table
-            aria-label="Log entries"
-            class="w-full border-collapse text-left font-mono leading-20"
-          >
-            <thead class="sr-only">
-              <tr>
-                <th>Time (UTC)</th>
-                <th>Severity</th>
-                <th>Message</th>
-              </tr>
-            </thead>
-            <For each={groups()}>
-              {(group) => (
-                <tbody>
-                  <tr>
-                    <th
-                      colspan={3}
-                      scope="rowgroup"
-                      class="sticky top-0 border-y border-gray-6 bg-gray-2 px-ds-12 py-ds-8 font-sans text-12 font-medium text-gray-11"
-                    >
-                      {group.date}
-                    </th>
-                  </tr>
-                  <For each={group.lines}>
-                    {(line) => (
-                      <tr class="hover:bg-gray-2">
-                        <td class="w-[116px] border-l-2 border-transparent py-ds-5 pr-ds-8 pl-ds-12 align-top text-12 whitespace-nowrap text-gray-11">
-                          <time datetime={line.timestamp} title={line.timestamp}>
-                            {line.time}
-                          </time>
-                        </td>
-                        <td
-                          class={[
-                            "w-[68px] py-ds-5 pr-ds-10 align-top text-12 whitespace-nowrap",
-                            severityClass(line.level),
-                          ]}
-                        >
-                          {line.level}
-                        </td>
-                        <td class="py-ds-5 pr-ds-12 align-top text-13 whitespace-pre text-gray-12">
-                          {line.message}
-                        </td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              )}
-            </For>
-          </table>
+    <Show when={!props.pending} fallback={<LogsSkeleton />}>
+      <section aria-label="Logs" class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <Show when={props.error}>
+          <p role="alert" class="border-b border-gray-6 px-ds-16 py-ds-12 text-status-error-text">
+            {props.error}
+          </p>
         </Show>
-      </div>
-      <footer class="flex h-10 shrink-0 items-center justify-between border-t border-gray-6 px-ds-16 text-11 leading-14 text-gray-11">
-        <span role="status">
-          {props.pending ? "Running" : `Showing ${props.lines.length} logs`}
-        </span>
-      </footer>
-    </section>
+
+        <div class="min-h-0 flex-1 overflow-auto" tabindex={0}>
+          <Show when={props.lines.length} fallback={<p class="p-ds-16">No logs</p>}>
+            <table
+              aria-label="Log entries"
+              class="w-full border-collapse text-left font-mono leading-20"
+            >
+              <thead class="sr-only">
+                <tr>
+                  <th>Time (UTC)</th>
+                  <th>Severity</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <For each={groups()}>
+                {(group) => (
+                  <tbody>
+                    <tr>
+                      <th
+                        colspan={3}
+                        scope="rowgroup"
+                        class="sticky top-0 border-y border-gray-6 bg-gray-2 px-ds-12 py-ds-8 font-sans text-12 font-medium text-gray-11"
+                      >
+                        {group.date}
+                      </th>
+                    </tr>
+                    <For each={group.lines}>
+                      {(line) => (
+                        <tr class="hover:bg-gray-2">
+                          <td class="w-[116px] border-l-2 border-transparent py-ds-5 pr-ds-8 pl-ds-12 align-top text-12 whitespace-nowrap text-gray-11">
+                            <time datetime={line.timestamp} title={line.timestamp}>
+                              {line.time}
+                            </time>
+                          </td>
+                          <td
+                            class={[
+                              "w-[68px] py-ds-5 pr-ds-10 align-top text-12 whitespace-nowrap",
+                              severityClass(line.level),
+                            ]}
+                          >
+                            {line.level}
+                          </td>
+                          <td class="py-ds-5 pr-ds-12 align-top text-13 whitespace-pre text-gray-12">
+                            {line.message}
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                )}
+              </For>
+            </table>
+          </Show>
+        </div>
+        <footer class="flex h-10 shrink-0 items-center justify-between border-t border-gray-6 px-ds-16 text-11 leading-14 text-gray-11">
+          <span role="status">
+            Showing {props.lines.length} logs
+            <Show when={props.elapsedMs !== undefined}>, executed in {props.elapsedMs}ms</Show>
+          </span>
+        </footer>
+      </section>
+    </Show>
   );
 }
 
