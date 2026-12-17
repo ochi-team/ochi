@@ -35,4 +35,3 @@ test "request compression decodes payloads" {
     try f(.gzip, gzipEmpty ++ gzipJson, "{\"streams\":[]}");
     try f(.snappy, "\x05\x10hello", "hello");
 }
-

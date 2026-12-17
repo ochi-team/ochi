@@ -364,22 +364,10 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "thresholds"
+            "mode": "palette-classic"
           },
           "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 80
-              }
-            ]
-          },
+          "min": 0,
           "unit": "bytes"
         },
         "overrides": []
@@ -391,18 +379,17 @@
         "y": 8
       },
       "id": 5,
+      "description": "Store file sizes and total capacity of the store filesystem. Capacity is sampled at startup. Other files can also use this filesystem; capacity minus store usage is not free space.",
       "options": {
-        "minVizHeight": 75,
-        "minVizWidth": 75,
-        "orientation": "auto",
-        "reduceOptions": {
+        "legend": {
           "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
+          "displayMode": "table",
+          "placement": "bottom"
         },
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true,
-        "sizing": "auto"
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
       },
       "targets": [
         {
@@ -415,10 +402,21 @@
           "legendFormat": "Disk Usage",
           "range": true,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "store_disk_total_bytes",
+          "legendFormat": "Filesystem Capacity",
+          "range": true,
+          "refId": "B"
         }
       ],
-      "title": "Store Disk Usage (Bytes)",
-      "type": "gauge"
+      "title": "Store Usage and Filesystem Capacity",
+      "type": "timeseries"
     },
     {
       "datasource": {

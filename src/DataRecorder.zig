@@ -35,6 +35,7 @@ const Logger = @import("logging");
 const xev = @import("xev");
 
 const Countdown = @import("stds/Countdown.zig");
+const StorageFailure = @import("stds/StorageFailure.zig");
 const TimerLoop = @import("stds/xev/TimerLoop.zig");
 
 const merge = @import("store/table/merge.zig");
@@ -306,6 +307,7 @@ timerLoop: *TimerLoop,
 taskCtx: TaskCtx,
 mergePool: *xev.ThreadPool,
 jobs: Countdown = .{},
+failure: StorageFailure = .{},
 
 // per-object deadline scheduling: arm requests come from arbitrary threads
 // (addLines, merge workers) and must be applied to timerLoop.loop only from
@@ -425,6 +427,11 @@ pub fn taskRegistrations(self: *DataRecorder) [1]TimerLoop.Registration {
 
 pub fn halt(self: *DataRecorder, io: Io) void {
     self.jobs.close(io);
+}
+
+fn haltAfterFailure(self: *DataRecorder, io: Io, err: anyerror) void {
+    self.failure.record(err);
+    self.halt(io);
 }
 
 /// Detaches callbacks, then releases their remaining table references.
@@ -562,7 +569,7 @@ fn shardTimerCallback(
 
     self.flushShard(io, self.taskCtx.alloc, shard, false) catch |err| {
         if (err != error.Stopped) {
-            self.halt(io);
+            self.haltAfterFailure(io, err);
             Logger.log(.err, "failed to run scheduled shard flush", .{ .err = err });
         }
     };
@@ -634,7 +641,7 @@ pub fn tableTimerCallback(
     if (shouldFlush) {
         var tables = [_]*Table{table};
         self.mergeTables(io, self.taskCtx.alloc, tables[0..], true, null) catch |err| {
-            self.halt(io);
+            self.haltAfterFailure(io, err);
             Logger.log(.err, "failed to run scheduled mem table flush", .{ .err = err });
 
             self.mxTables.lockUncancelable(io);
@@ -727,6 +734,21 @@ pub fn flushShard(self: *DataRecorder, io: Io, alloc: Allocator, shard: *DataSha
     });
     defer z.end();
 
+    if (!force) try self.failure.check();
+
+    self.flushShardInner(io, alloc, shard, force) catch |err| switch (err) {
+        error.NoSpaceLeft, error.DiskQuota => {
+            self.haltAfterFailure(io, err);
+            try self.failure.check();
+            // expected to go out above with a disk space error
+            Logger.log(.err, "unexpected err on flush shard", .{ .err = err });
+            return err;
+        },
+        else => return err,
+    };
+}
+
+fn flushShardInner(self: *DataRecorder, io: Io, alloc: Allocator, shard: *DataShard, force: bool) !void {
     const maybeMemTable = try shard.flush(io, alloc, self.timestampsEncoders, self.compressionPool, self.decompressionPool, &self.memMergeSem);
     if (maybeMemTable) |memTable| {
         timedWait(&self.memTablesSem, io, std.time.ns_per_s / 10) catch |err| {
@@ -735,6 +757,7 @@ pub fn flushShard(self: *DataRecorder, io: Io, alloc: Allocator, shard: *DataSha
             switch (err) {
                 error.Timeout => {
                     if (self.jobs.isClosed(io) and !force) {
+                        try self.failure.check();
                         return error.Stopped;
                     }
 
@@ -826,7 +849,7 @@ fn runDiskTablesMerger(self: *DataRecorder, io: Io, alloc: Allocator) void {
     self.tablesMerger(io, alloc, .disk) catch |err| {
         if (err == error.Stopped) return;
 
-        self.halt(io);
+        self.haltAfterFailure(io, err);
         Logger.log(.err, "failed to merge disk tables", .{ .err = err });
     };
 }
@@ -841,7 +864,7 @@ fn runMemTableMerger(self: *DataRecorder, io: Io, alloc: Allocator) void {
     self.tablesMerger(io, alloc, .mem) catch |err| {
         if (err == error.Stopped) return;
 
-        self.halt(io);
+        self.haltAfterFailure(io, err);
         Logger.log(.err, "failed to merge mem tables", .{ .err = err });
     };
 }
@@ -1041,6 +1064,8 @@ pub fn flushMemTable(
 }
 
 pub fn addLines(self: *DataRecorder, io: Io, alloc: Allocator, lines: []const Line, sid: SID) !void {
+    try self.failure.check();
+
     const z = tracy.Zone.begin(.{
         .src = @src(),
         .name = "DataRecorder.addLine",

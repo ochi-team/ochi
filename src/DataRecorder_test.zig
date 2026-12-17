@@ -1015,6 +1015,44 @@ const SkewedMergeFixture = struct {
     }
 };
 
+test "flushShard preserves disk error when Stopped" {
+    const f = struct {
+        fn createDir(_: ?*anyopaque, _: Io.Dir, _: []const u8, _: Io.Dir.Permissions) Io.Dir.CreateDirError!void {
+            return error.NoSpaceLeft;
+        }
+
+        fn run(force: bool) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+
+            var fixture = try SkewedMergeFixture.init(alloc, maxMemTables);
+            defer fixture.deinit();
+            const recorder = fixture.recorder;
+
+            // Keep every slot occupied so the shard must write directly to disk.
+            for (recorder.memTables.items) |table| table.inMerge = true;
+            const shard = &recorder.shards[0];
+            const lines = [_]Line{stableLine(1000, 0)};
+            // copies lines into mem shard
+            try shard.appendLines(alloc, &lines, stableSID(2));
+
+            var vtable = io.vtable.*;
+            vtable.dirCreateDir = createDir;
+            const fullIo: Io = .{ .userdata = io.userdata, .vtable = &vtable };
+            try testing.expectError(error.NoSpaceLeft, recorder.flushShard(fullIo, alloc, shard, force));
+
+            // stop the recorder
+            recorder.halt(io);
+            // in mem buffer still has space, so it doesn't fail
+            try shard.appendLines(alloc, &lines, stableSID(2));
+            // even when stopped still give disk error
+            try testing.expectError(error.NoSpaceLeft, recorder.flushShard(io, alloc, shard, false));
+        }
+    }.run;
+    try f(false);
+    try f(true);
+}
+
 test "flushForce clears merge flags after a chunk fails" {
     const a = testing.allocator;
     const f = struct {

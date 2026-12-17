@@ -27,6 +27,7 @@ const swap = @import("../table/swap.zig");
 
 const Conf = @import("../../Conf.zig");
 const Countdown = @import("../../stds/Countdown.zig");
+const StorageFailure = @import("../../stds/StorageFailure.zig");
 const TimerLoop = @import("../../stds/xev/TimerLoop.zig");
 const Runtime = @import("../../Runtime.zig");
 const Logger = @import("logging");
@@ -111,6 +112,7 @@ timerLoop: *TimerLoop,
 taskCtx: TaskCtx = undefined,
 mergePool: *xev.ThreadPool,
 jobs: Countdown = .{},
+failure: StorageFailure = .{},
 
 // per-object deadline scheduling: arm requests come from arbitrary threads
 // (addToMemTables, merge workers) and must be applied to timerLoop.loop only from
@@ -236,6 +238,11 @@ pub fn halt(self: *IndexRecorder, io: Io) void {
     self.jobs.close(io);
 }
 
+fn haltAfterFailure(self: *IndexRecorder, io: Io, err: anyerror) void {
+    self.failure.record(err);
+    self.halt(io);
+}
+
 /// Detaches callbacks, then releases their remaining table references.
 /// Repeatable before destruction; leaves buffered ingestion available for flushing or error cleanup.
 pub fn drain(self: *IndexRecorder, io: Io) void {
@@ -305,6 +312,8 @@ pub fn nextMergeIdx(self: *IndexRecorder) u64 {
 }
 
 pub fn add(self: *IndexRecorder, io: Io, alloc: Allocator, entries: []const []const u8) !void {
+    try self.failure.check();
+
     const z = tracy.Zone.begin(.{
         .src = @src(),
         .name = "IndexRecorder.add",
@@ -485,6 +494,11 @@ fn mergeMemTables(self: *IndexRecorder, io: Io, alloc: Allocator, memTables: *st
 }
 
 pub fn addToMemTables(self: *IndexRecorder, io: Io, alloc: Allocator, memTable: *Table, force: bool) !void {
+    if (!force) self.failure.check() catch |err| {
+        memTable.release(io);
+        return err;
+    };
+
     const z = tracy.Zone.begin(.{
         .src = @src(),
         .name = "IndexRecorder.addToMemTables",
@@ -497,6 +511,7 @@ pub fn addToMemTables(self: *IndexRecorder, io: Io, alloc: Allocator, memTable: 
         switch (err) {
             error.Timeout => {
                 if (self.jobs.isClosed(io) and !force) {
+                    try self.failure.check();
                     return error.Stopped;
                 }
 
@@ -690,7 +705,7 @@ pub fn tableTimerCallback(
     if (shouldFlush) {
         var tables = [_]*Table{table};
         self.mergeTables(io, self.taskCtx.alloc, tables[0..], true, null) catch |err| {
-            self.halt(io);
+            self.haltAfterFailure(io, err);
             Logger.log(.err, "failed to run scheduled mem table flush", .{ .err = err });
 
             self.mxTables.lockUncancelable(io);
@@ -716,7 +731,7 @@ fn runDiskTablesMerger(self: *IndexRecorder, io: Io, alloc: Allocator) void {
     self.tablesMerger(io, alloc, .disk) catch |err| {
         if (err == error.Stopped) return;
 
-        self.halt(io);
+        self.haltAfterFailure(io, err);
         Logger.log(.err, "failed to run disk tables merger", .{ .err = err });
     };
 }
@@ -736,7 +751,7 @@ fn memBlockFlusherTick(ctx: *anyopaque) void {
     self.flushMemEntries(tickCtx.io, tickCtx.alloc, &self.flushBlocksDestination, false) catch |err| {
         if (err == error.Stopped) return;
 
-        self.halt(tickCtx.io);
+        self.haltAfterFailure(tickCtx.io, err);
         Logger.log(.err, "unexpected error on running mem blocks flusher", .{ .err = err });
         return;
     };
@@ -770,7 +785,7 @@ fn runMemTablesMerge(self: *IndexRecorder, io: Io, alloc: Allocator) void {
     self.tablesMerger(io, alloc, .mem) catch |err| {
         if (err == error.Stopped) return;
 
-        self.halt(io);
+        self.haltAfterFailure(io, err);
         Logger.log(.err, "failed to merge mem tables", .{ .err = err });
     };
 }

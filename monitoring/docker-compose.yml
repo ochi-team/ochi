@@ -26,8 +26,11 @@ services:
       args:
         OPTIMIZE: ReleaseSafe
         TRACY: false
-        PPROF: true
+        PPROF: false
     command: ["/usr/local/bin/ochi"]
+    # default seccomp blocks io_uring
+    security_opt:
+      - seccomp=unconfined
     cgroup_parent: ochi.slice
     profiles: ["profile"]
     deploy:

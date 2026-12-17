@@ -168,6 +168,8 @@ pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layo
 
         var meter = try StoreMeter.init(io, alloc);
         errdefer meter.deinit();
+        // write total disk just once because, because it must not change
+        meter.diskTotal.set(runtime.diskSpace.total);
 
         const timerLoop = try TimerLoop.init(alloc);
         errdefer timerLoop.deinit();

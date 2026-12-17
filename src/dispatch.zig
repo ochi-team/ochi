@@ -167,12 +167,19 @@ pub const Dispatcher = struct {
 
         action(&ctx, req, res) catch |err| {
             switch (err) {
+                error.NoSpaceLeft, error.DiskQuota => {
+                    res.status = 507;
+                    res.body =
+                        \\{"code":"DISK_FULL"}
+                    ;
+                },
                 // ingest api errors
                 ApiError.InvalidTimestamp => {
                     res.status = 400;
-                    res.body = "{\"code\":\"INVALID_TIMESTAMP\"}";
+                    res.body =
+                        \\{"code":"INVALID_TIMESTAMP"}
+                    ;
                 },
-
                 // others
                 ApiError.EmptyBody => {
                     res.status = 400;
