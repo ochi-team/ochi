@@ -129,8 +129,8 @@ pub fn deinit(self: *MemTable, allocator: std.mem.Allocator) void {
     allocator.destroy(self);
 }
 
-pub fn size(self: *const MemTable) u32 {
-    var res: usize = self.timestampsBuf.items.len;
+pub fn size(self: *const MemTable) u64 {
+    var res: u64 = self.timestampsBuf.items.len;
     res += self.indexBuf.items.len;
     res += self.metaIndexBuf.items.len;
     res += self.columnsHeaderBuf.items.len;
@@ -141,7 +141,7 @@ pub fn size(self: *const MemTable) u32 {
     res += self.messageBloomTokensBuf.items.len;
     res += self.bloomValuesBuf.items.len;
     res += self.bloomTokensBuf.items.len;
-    return @intCast(res);
+    return res;
 }
 
 pub const LineBySidSortContext = struct {

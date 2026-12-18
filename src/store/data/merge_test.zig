@@ -8,6 +8,7 @@ const TableWriter = @import("../data/TableWriter.zig");
 const BlockWriter = @import("../data/BlockWriter.zig");
 const MemTable = @import("../data/MemTable.zig");
 const Table = @import("Table.zig");
+const TableHeader = @import("TableHeader.zig");
 const Block = @import("../data/Block.zig");
 const BlockReader = @import("../data/BlockReader.zig");
 const Unpacker = @import("../data/Unpacker.zig").Unpacker;
@@ -15,6 +16,8 @@ const ValuesDecoder = @import("../data/ValuesDecoder.zig");
 const TimestampsEncoder = @import("../data/TimestampsEncoder.zig");
 const CompressionPool = @import("../compression/CompressionPool.zig");
 const DecompressionPool = @import("../compression/DecompressionPool.zig");
+
+const sizing = @import("sizing.zig");
 
 const Consts = @import("../../Consts.zig");
 
@@ -324,6 +327,46 @@ test "mergeData flushes maxLines for one stream" {
     }
 
     try testing.expectEqual(Block.maxLines, actualRows);
+}
+
+test "BlockWriter table size crosses u32 limit with a small block" {
+    const f = struct {
+        fn f(initialSize: u32) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            const timestampsEncoders = try TimestampsEncoder.TimestampsEncoderPool.init(alloc, 1);
+            defer timestampsEncoders.deinit(alloc);
+            const compressionPool = try CompressionPool.init(alloc, 1);
+            defer compressionPool.deinit(alloc);
+            const memTable = try MemTable.init(alloc);
+            defer memTable.deinit(alloc);
+            const writer = try TableWriter.initMem(alloc, memTable, timestampsEncoders, compressionPool);
+            defer writer.deinit(alloc);
+            const blockWriter = try BlockWriter.init(alloc);
+            defer blockWriter.deinit(alloc);
+
+            var fields = [_]Field{.{ .key = "key", .value = "value" }};
+            var lines = [_]Line{.{ .timestampNs = 1, .fields = .view(&fields) }};
+            const linesSize = sizing.linesJsonSize(&lines);
+            const expectedSize = @as(u64, initialSize) + linesSize;
+            try testing.expect(linesSize < maxBlockSize);
+
+            // set the table size so as not to allocate 4 GiB
+            blockWriter.size = initialSize;
+            try blockWriter.writeLines(io, alloc, .{ .tenantID = 1, .id = 7 }, &lines, writer);
+            try testing.expectEqual(expectedSize, blockWriter.size);
+
+            var header: TableHeader = .{};
+            try blockWriter.finish(io, alloc, writer, &header);
+            try testing.expectEqual(expectedSize, header.uncompressedSize);
+            try testing.expectEqual(1, header.len);
+            try testing.expectEqual(1, header.blocksCount);
+        }
+    }.f;
+
+    try f(std.math.maxInt(u32) - 1024);
+    try f(std.math.maxInt(u32) - 1);
+    try f(std.math.maxInt(u32));
 }
 
 test "writeBlock flushes without merging when the incoming block is already full-sized" {

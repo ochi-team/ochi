@@ -13,8 +13,8 @@ const headerEncodeBufferSize = 256;
 
 minTimestamp: u64 = 0,
 maxTimestamp: u64 = 0,
-uncompressedSize: u32 = 0,
-compressedSize: u32 = 0,
+uncompressedSize: u64 = 0,
+compressedSize: u64 = 0,
 len: u32 = 0,
 blocksCount: u32 = 0,
 bloomValuesBuffersAmount: u32 = 0,

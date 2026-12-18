@@ -146,3 +146,33 @@ test "writeBlock with many columns does not overflow columns header index buffer
     var bh = BlockHeader.initFromBlock(&block, sid);
     try writer.writeBlock(io, alloc, &block, &bh);
 }
+
+test "TableWriter compressed size crosses u32 limit" {
+    const alloc = testing.allocator;
+    const io = testing.io;
+    const timestampsEncoders = try TimestampsEncoder.TimestampsEncoderPool.init(alloc, 1);
+    defer timestampsEncoders.deinit(alloc);
+    const compressionPool = try CompressionPool.init(alloc, 1);
+    defer compressionPool.deinit(alloc);
+    const memTable = try MemTable.init(alloc);
+    defer memTable.deinit(alloc);
+    const writer = try TableWriter.initMem(alloc, memTable, timestampsEncoders, compressionPool);
+    defer writer.deinit(alloc);
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile(io, "timestamps", .{});
+    defer file.close(io);
+    writer.timestampsDst = .{ .file = .{
+        .file = file,
+        .len = 0,
+        .buf = &memTable.timestampsBuf,
+    } };
+
+    // timestamps set as max u32 + index len crosses u32
+    const timestampsLen = std.math.maxInt(u32);
+    const indexData = "index";
+    try writer.indexDst.appendSlice(io, alloc, indexData);
+    writer.timestampsDst.file.len = timestampsLen;
+    try testing.expectEqual(@as(u64, timestampsLen) + "index".len, writer.size());
+}

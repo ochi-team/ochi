@@ -294,8 +294,8 @@ pub fn close(self: *TableWriter, io: Io) void {
 
 /// size gives the amount of all the buffers bytes,
 /// the content of the buffers is compressed
-pub fn size(self: *TableWriter) u32 {
-    var res: usize = self.timestampsDst.len();
+pub fn size(self: *TableWriter) u64 {
+    var res: u64 = self.timestampsDst.len();
     res += self.indexDst.len();
     res += self.metaindexDst.len();
     res += self.columnsHeaderDst.len();
@@ -310,7 +310,7 @@ pub fn size(self: *TableWriter) u32 {
         res += bloomTokensBuf.len();
     }
 
-    return @intCast(res);
+    return res;
 }
 
 pub fn writeColumnKeys(self: *TableWriter, io: Io, allocator: Allocator) !void {

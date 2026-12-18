@@ -32,6 +32,14 @@ test "roundtrip file read/write" {
         },
         .{
             .header = .{
+                .blocksCount = @as(u64, std.math.maxInt(u32)) + 1,
+                .entriesCount = @as(u64, std.math.maxInt(u32)) + 1,
+                .firstEntry = "alpha",
+                .lastEntry = "omega",
+            },
+        },
+        .{
+            .header = .{
                 .blocksCount = std.math.maxInt(u64),
                 .entriesCount = std.math.maxInt(u64),
                 .firstEntry = &largeFirstEntry,

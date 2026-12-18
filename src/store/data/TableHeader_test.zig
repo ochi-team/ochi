@@ -31,8 +31,8 @@ test "roundtrip file read/write" {
             .header = .{
                 .minTimestamp = std.math.maxInt(u64),
                 .maxTimestamp = std.math.maxInt(u64),
-                .uncompressedSize = std.math.maxInt(u32),
-                .compressedSize = std.math.maxInt(u32),
+                .uncompressedSize = std.math.maxInt(u64),
+                .compressedSize = std.math.maxInt(u64),
                 .len = std.math.maxInt(u32),
                 .blocksCount = std.math.maxInt(u32),
                 .bloomValuesBuffersAmount = std.math.maxInt(u32),

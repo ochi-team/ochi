@@ -34,7 +34,7 @@ blockMinTimestamp: u64,
 blockMaxTimestamp: u64,
 // state for the table
 len: u32,
-size: u32,
+size: u64,
 tableMinTimestamp: u64,
 tableMaxTimestamp: u64,
 blocksCount: u32,
@@ -43,7 +43,6 @@ blocksCount: u32,
 sidLast: ?SID,
 minTimestampLast: u64,
 
-// TODO: refactor this garbage to work with Wrter interface
 indexBlockBuf: std.ArrayList(u8),
 indexBlockHeader: IndexBlockHeader = .{},
 metaIndexBuf: std.ArrayList(u8),

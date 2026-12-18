@@ -6,6 +6,7 @@ const Block = @import("Block.zig");
 const Line = @import("../lines.zig").Line;
 const msgKey = @import("../lines.zig").msgKey;
 const timestampKey = @import("../lines.zig").timestampKey;
+const linesJsonSize = @import("sizing.zig").linesJsonSize;
 
 const testing = std.testing;
 
@@ -106,11 +107,7 @@ test "sizingBlockAndFieldsMatch" {
     for (cases) |case| {
         const alloc = testing.allocator;
 
-        var fieldsSize: u32 = 0;
-        for (case.lines) |line| {
-            fieldsSize += line.fieldsSize();
-        }
-
+        const fieldsSize = linesJsonSize(case.lines);
         var block = try Block.initFromLines(alloc, case.lines);
         defer block.deinit(alloc);
         const blockSize = block.size();

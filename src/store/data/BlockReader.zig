@@ -14,9 +14,6 @@ const BlockData = @import("BlockData.zig").BlockData;
 const DecompressionPool = @import("../compression/DecompressionPool.zig");
 
 pub const BlockReader = @This();
-blocksCount: u32,
-len: u32,
-size: u32,
 
 sidLast: ?SID,
 minTimestampLast: u64,
@@ -69,10 +66,6 @@ pub fn initFromMemTable(
     errdefer alloc.destroy(br);
 
     br.* = .{
-        .blocksCount = 0,
-        .len = 0,
-        .size = 0,
-
         .sidLast = null,
         .minTimestampLast = 0,
 
@@ -125,10 +118,6 @@ pub fn initFromDiskTable(
     const br = try alloc.create(BlockReader);
     errdefer alloc.destroy(br);
     br.* = .{
-        .blocksCount = 0,
-        .len = 0,
-        .size = 0,
-
         .sidLast = null,
         .minTimestampLast = 0,
 
