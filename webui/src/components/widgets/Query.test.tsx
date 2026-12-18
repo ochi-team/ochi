@@ -4,6 +4,7 @@ import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { pushModBackspace } from "@/tests/events";
+import { selectSource } from "@/tests/editor";
 
 import {
   browserPlatform,
@@ -108,8 +109,7 @@ test("Query history keyboard navigation, selection and exclusive scope", () => {
 
   const editor = screen.getByRole("textbox");
   editor.focus();
-  const value = editor.querySelector("[data-query-role='value']")!.firstChild!;
-  window.getSelection()!.setBaseAndExtent(value, 0, value, 0);
+  selectSource(editor, "{service=".length);
   document.dispatchEvent(new Event("selectionchange"));
   const deletion = pushModBackspace(document);
   expect(editor.textContent).toBe("{service=api}");

@@ -7,6 +7,7 @@ import "@/App.css";
 
 import { HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
+import { textPosition } from "@/tests/editor";
 
 import QueryEditor from "./QueryEditor";
 
@@ -29,19 +30,23 @@ test("QueryEditor highlight stays 24px tall without moving the editor or source 
   const editor = renderBrowserEditor(" value=42 ");
   await document.fonts.ready;
   const before = editor.getBoundingClientRect().toJSON();
-  const keyBefore = editor
-    .querySelector("[data-query-role='key']")!
-    .getBoundingClientRect()
-    .toJSON();
+  const keyBounds = () => {
+    const source = editor.textContent!;
+    const start = textPosition(editor, source.indexOf("value"));
+    const end = textPosition(editor, source.indexOf("value") + "value".length);
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    return range.getBoundingClientRect().toJSON();
+  };
+  const keyBefore = keyBounds();
   await userEvent.keyboard("{End}{ArrowLeft}");
   await expect
-    .poll(() => editor.querySelector("[data-selected-start]")?.textContent)
+    .poll(() => editor.querySelector("[data-query-selection]")?.textContent)
     .toBe("value=42");
   expect(editor.getBoundingClientRect().toJSON()).toEqual(before);
-  expect(editor.querySelector("[data-query-role='key']")!.getBoundingClientRect().toJSON()).toEqual(
-    keyBefore,
-  );
-  expect(editor.querySelector("[data-selected-start]")!.getBoundingClientRect().height).toBe(24);
+  expect(keyBounds()).toEqual(keyBefore);
+  expect(editor.querySelector("[data-query-selection]")!.getBoundingClientRect().height).toBe(24);
 });
 
 test.each([

@@ -6,6 +6,7 @@ import { HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 
 import Home from "./index";
+import { selectSource } from "@/tests/editor";
 
 // Home must pass editor changes back unchanged.
 // Changing the value after deletion makes the editor treat the value as an external replacement
@@ -26,10 +27,7 @@ test.each([
   fireEvent.input(editor);
   flush();
 
-  const key = [...editor.querySelectorAll("[data-query-role='key']")].find(
-    (node) => node.textContent === "val",
-  )!;
-  document.getSelection()!.collapse(key.firstChild!, 1);
+  selectSource(editor, source.indexOf("val") + 1);
   document.dispatchEvent(new Event("selectionchange"));
   flush();
   fireEvent.click(screen.getByRole("button", { name: "Remove expression val=42" }));

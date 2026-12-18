@@ -3,25 +3,27 @@ import { expect, test } from "vitest";
 import {
   queryTargetAt,
   parseQuerySyntax,
-  recognizeQueryComparisons,
+  TokenCursor,
+  type QueryComparisonNode,
   scanQuery,
   type QueryExpressionNode,
   type TokenKind,
 } from "./querySyntax";
 
-function expectTokens(source: string, parts: [TokenKind, string][]) {
+function expectTokens(source: string, parts: [TokenKind | "whitespace", string][]) {
   let offset = 0;
-  const expected = parts.map(([kind, text]) => {
-    const start = offset;
-    offset += text.length;
-    return { kind, start, end: offset };
-  });
-  const tokens = scanQuery(source);
+  const expected = parts
+    .map(([kind, text]) => {
+      const start = offset;
+      offset += text.length;
+      return { kind, start, end: offset };
+    })
+    .filter(({ kind }) => kind !== "whitespace");
+  const tokens = [...scanQuery(source)];
   expect(tokens).toEqual(expected);
-  expect(tokens.map(({ start, end }) => source.slice(start, end)).join("")).toBe(source);
 }
 
-test("scanQuery preserves unquoted literals and whitespace", () => {
+test("scanQuery skips whitespace and preserves source offsets", () => {
   expectTokens("", []);
   expectTokens(" \t\n", [["whitespace", " \t\n"]]);
   expectTokens("tenant=42 AND level=ERROR", [
@@ -139,6 +141,16 @@ test("scanQuery preserves unknown characters", () => {
   ]);
 });
 
+function collectComparisons(source: string): QueryComparisonNode[] {
+  const cursor = new TokenCursor(scanQuery(source));
+  const comparisons: QueryComparisonNode[] = [];
+  while (!cursor.done()) {
+    const comparison = cursor.consumeComparison();
+    if (comparison) comparisons.push(comparison);
+  }
+  return comparisons;
+}
+
 function expectComparisons(source: string, expressions: [string, string, string, string][]) {
   let offset = 0;
   const expected = expressions.map(([text, key, operator, value]) => {
@@ -157,7 +169,7 @@ function expectComparisons(source: string, expressions: [string, string, string,
       value: { start: valueStart, end: offset },
     };
   });
-  expect(recognizeQueryComparisons(source)).toEqual(expected);
+  expect(collectComparisons(source)).toEqual(expected);
 }
 
 test("recognizeQueryComparisons exposes complete comparison and role ranges", () => {
@@ -194,7 +206,7 @@ test("recognizeQueryComparisons distinguishes repeated and adjacent comparisons"
 function expectBooleanTree(
   source: string,
   build: (
-    comparisons: ReturnType<typeof recognizeQueryComparisons>,
+    comparisons: ReturnType<typeof collectComparisons>,
     boolean: (
       kind: "and" | "or" | "implicitAnd",
       left: QueryExpressionNode,
@@ -204,7 +216,7 @@ function expectBooleanTree(
   ) => QueryExpressionNode[],
 ) {
   const expected = build(
-    recognizeQueryComparisons(source),
+    collectComparisons(source),
     (kind, left, right) => {
       const operatorStart = source.toLowerCase().indexOf(kind, left.end);
       return {
@@ -223,8 +235,6 @@ function expectBooleanTree(
       kind: "group",
       start,
       end,
-      open: { start, end: start + 1 },
-      close: { start: end - 1, end },
       expression,
     }),
   );

@@ -4,7 +4,6 @@
 export type TokenKind =
   | "literal"
   | "unterminatedLiteral"
-  | "whitespace"
   | "equal"
   | "notEqual"
   | "matchRegex"
@@ -82,8 +81,6 @@ export interface QueryBooleanNode extends QuerySourceRange {
 
 export interface QueryGroupNode extends QuerySourceRange {
   kind: "group";
-  open: QuerySourceRange;
-  close: QuerySourceRange;
   expression: QueryExpressionNode;
 }
 
@@ -207,8 +204,13 @@ function parseRange(
 }
 
 export function parseQuerySyntax(source: string): QuerySyntax {
-  const tokens = scanQuery(source).filter((it) => it.kind !== "whitespace");
-  const comparisons = new Map(recognizeQueryComparisons(source).map((node) => [node.start, node]));
+  const cursor = new TokenCursor(scanQuery(source));
+  const comparisons = new Map<number, QueryComparisonNode>();
+  while (!cursor.done()) {
+    const comparison = cursor.consumeComparison();
+    if (comparison) comparisons.set(comparison.start, comparison);
+  }
+  const tokens = cursor.tokens;
   const regions = recognizeRegions(tokens, comparisons, source.length);
   const roots = regions.flatMap((region) => ("roots" in region ? region.roots : []));
   const parents = new Map<QueryExpressionNode, QueryBooleanNode | QueryGroupNode>();
@@ -225,8 +227,7 @@ export function parseQuerySyntax(source: string): QuerySyntax {
   return { source: source, regions, roots, parents };
 }
 
-export function scanQuery(source: string): QueryToken[] {
-  const tokens: QueryToken[] = [];
+export function* scanQuery(source: string): Generator<QueryToken> {
   let offset = 0;
 
   while (offset < source.length) {
@@ -235,8 +236,8 @@ export function scanQuery(source: string): QueryToken[] {
     let kind: TokenKind;
 
     if (whitespaceCharacter.test(char)) {
-      kind = "whitespace";
       while (offset < source.length && whitespaceCharacter.test(source[offset])) offset++;
+      continue;
     } else if (char === '"' || char === "'") {
       kind = "unterminatedLiteral";
       offset++;
@@ -262,9 +263,8 @@ export function scanQuery(source: string): QueryToken[] {
       offset += 1;
     }
 
-    tokens.push({ kind, start, end: offset });
+    yield { kind, start, end: offset };
   }
-  return tokens;
 }
 
 function isStructuralDelimiter(kind: TokenKind): boolean {
@@ -387,8 +387,6 @@ function parseRegion(
         kind: "group",
         start: open.start,
         end: close.end,
-        open: { start: open.start, end: open.end },
-        close: { start: close.start, end: close.end },
         expression,
       });
     }
@@ -397,12 +395,24 @@ function parseRegion(
   return parseRange(0, tokens.length, tokens, groups, comparisons);
 }
 
-class TokenCursor {
+export class TokenCursor {
   current = 0;
+  readonly tokens: QueryToken[] = [];
 
-  constructor(readonly tokens: QueryToken[]) {}
+  constructor(private readonly iterator: Iterator<QueryToken>) {}
+
+  done(): boolean {
+    while (this.current >= this.tokens.length) {
+      const next = this.iterator.next();
+      if (next.done) return true;
+      this.tokens.push(next.value);
+    }
+    return false;
+  }
 
   match(...kinds: TokenKind[]): boolean {
+    if (this.done()) return false;
+
     const token = this.tokens[this.current];
     return token !== undefined && kinds.includes(token.kind);
   }
@@ -413,13 +423,13 @@ class TokenCursor {
   }
 
   skipInvalidComparisonTail(): void {
-    while (this.current < this.tokens.length && !this.match(...comparisonContinuations)) {
+    while (!this.done() && !this.match(...comparisonContinuations)) {
       if (this.consume(...comparisonTokens)) this.consume("literal");
       else this.current++;
     }
   }
 
-  expectComparison(): QueryComparisonNode | undefined {
+  consumeComparison(): QueryComparisonNode | undefined {
     const key = this.consume("literal");
     if (!key) {
       this.current++;
@@ -429,7 +439,7 @@ class TokenCursor {
     const operator = this.consume(...comparisonTokens);
     if (!operator) return;
     const value = this.consume("literal");
-    if (!value || (this.current < this.tokens.length && !this.match(...comparisonContinuations))) {
+    if (!value || (!this.done() && !this.match(...comparisonContinuations))) {
       this.skipInvalidComparisonTail();
       return;
     }
@@ -443,19 +453,6 @@ class TokenCursor {
       value: { start: value.start, end: value.end },
     };
   }
-}
-
-export function recognizeQueryComparisons(source: string): QueryComparisonNode[] {
-  const cursor = new TokenCursor(scanQuery(source).filter((token) => token.kind !== "whitespace"));
-  const nodes: QueryComparisonNode[] = [];
-
-  while (cursor.current < cursor.tokens.length) {
-    const cmpNode = cursor.expectComparison();
-    if (!cmpNode) continue;
-
-    nodes.push(cmpNode);
-  }
-  return nodes;
 }
 
 export function queryTargetAt(
@@ -475,7 +472,7 @@ export function queryTargetAt(
     // group nodes are lower prio
     if (node.kind === "group") {
       // inner expression ending wins over the closing group
-      if (offset <= node.open.end || (offset >= node.close.start && offset !== node.expression.end))
+      if (offset <= node.start + 1 || (offset >= node.end - 1 && offset !== node.expression.end))
         return node;
 
       // no matching group, look inside

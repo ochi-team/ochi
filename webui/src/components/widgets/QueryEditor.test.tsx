@@ -6,6 +6,7 @@ import { HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 
 import { pushModBackspace } from "@/tests/events";
+import { selectSource, textPosition } from "@/tests/editor";
 
 import QueryEditor from "./QueryEditor";
 
@@ -22,22 +23,6 @@ function renderSelectionEditor(initial: string, customHotkeys = {}) {
   const editor = screen.getByRole("textbox", { name: "LOQL query" });
   editor.focus();
   return { editor, query, setQuery, onChange, unmount };
-}
-
-function textPosition(root: HTMLElement, offset: number) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let remaining = offset;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (remaining <= node.textContent!.length) return { node, offset: remaining };
-    remaining -= node.textContent!.length;
-  }
-  return { node: root, offset: 0 };
-}
-
-function selectSource(root: HTMLElement, anchor: number, focus: number) {
-  const start = textPosition(root, anchor);
-  const end = textPosition(root, focus);
-  window.getSelection()!.setBaseAndExtent(start.node, start.offset, end.node, end.offset);
 }
 
 function clipboardEvent(type: string, plain = "") {
@@ -292,61 +277,40 @@ test.each([
 test.each([
   {
     query: "  tenant = 42 aNd (level!=ERROR OR key!~'😀 <span>')  ",
-    roles: [
-      ["key", "tenant"],
-      ["operator", "="],
-      ["value", "42"],
-      ["and", "aNd"],
-      ["group-open", "("],
-      ["key", "level"],
-      ["operator", "!="],
-      ["value", "ERROR"],
-      ["or", "OR"],
-      ["key", "key"],
-      ["operator", "!~"],
-      ["value", "'😀 <span>'"],
-      ["group-close", ")"],
+    tokens: [
+      "tenant",
+      "=",
+      "42",
+      "aNd",
+      "(",
+      "level",
+      "!=",
+      "ERROR",
+      "OR",
+      "key",
+      "!~",
+      "'😀 <span>'",
+      ")",
     ],
   },
   {
     query: "[-15m, now] {tag~'a|b'} key=2 | ignored=3 AND other=4",
-    roles: [
-      ["key", "tag"],
-      ["operator", "~"],
-      ["value", "'a|b'"],
-      ["key", "key"],
-      ["operator", "="],
-      ["value", "2"],
-    ],
+    tokens: ["[-15m, now]", "tag", "~", "'a|b'", "key", "=", "2"],
   },
   {
     query: "a=1 b=2 unfinished=",
-    roles: [
-      ["key", "a"],
-      ["operator", "="],
-      ["value", "1"],
-      ["key", "b"],
-      ["operator", "="],
-      ["value", "2"],
-    ],
+    tokens: ["a", "=", "1", "b", "=", "2"],
   },
-  { query: "// raw\n(unclosed=1 AND key=2", roles: [] },
-])("QueryEditor renders lossless syntax roles: $query", ({ query, roles }) => {
+  { query: "// raw\n(unclosed=1 AND key=2", tokens: [] },
+])("QueryEditor renders lossless syntax tokens: $query", ({ query, tokens }) => {
   const { editor, setQuery } = renderSelectionEditor(query);
   for (const source of [query, "", query]) {
     setQuery(source);
     flush();
 
     expect(editor.textContent).toBe(source);
-    const spans = [...editor.querySelectorAll<HTMLElement>("[data-query-role]")];
-    expect(spans.map((span) => [span.dataset.queryRole, span.textContent])).toEqual(
-      source ? roles : [],
-    );
-    for (const span of spans) {
-      expect(span.textContent).toBe(
-        source.slice(Number(span.dataset.sourceStart), Number(span.dataset.sourceEnd)),
-      );
-    }
+    const spans = editor.querySelectorAll("span:not([data-query-selection])");
+    expect([...spans].map((span) => span.textContent)).toEqual(source ? tokens : []);
   }
 });
 
@@ -355,26 +319,23 @@ test.each([
     initial: "name=x",
     updates: ["name='に'", "name='日本'"],
     final: "name='日本'",
-    expectedKey: "name",
-    expectedValue: "'日本'",
+    expectedTokens: ["name", "=", "'日本'"],
   },
   {
     initial: "",
     updates: ["に", "日本😀"],
     final: "日本😀",
-    expectedKey: undefined,
-    expectedValue: undefined,
+    expectedTokens: [],
   },
   {
     initial: "name=x",
     updates: ["name=に", "name=x"],
     final: "name=x",
-    expectedKey: "name",
-    expectedValue: "x",
+    expectedTokens: ["name", "=", "x"],
   },
 ])(
   "QueryEditor commits composition without replacing active DOM: %j",
-  ({ initial, updates, final, expectedKey, expectedValue }) => {
+  ({ initial, updates, final, expectedTokens }) => {
     const { editor, query, onChange } = renderSelectionEditor(initial);
     // start composition input
     editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
@@ -417,8 +378,8 @@ test.each([
     expect(onChange.mock.calls).toEqual([[final]]);
     expect(selectionOffsets(editor)).toEqual({ anchor: final.length, focus: final.length });
 
-    expect(editor.querySelector("[data-query-role='key']")?.textContent).toBe(expectedKey);
-    expect(editor.querySelector("[data-query-role='value']")?.textContent).toBe(expectedValue);
+    const tokens = editor.querySelectorAll("span:not([data-query-selection])");
+    expect([...tokens].map((span) => span.textContent)).toEqual(expectedTokens);
   },
 );
 
@@ -598,7 +559,7 @@ test.each([
 
       // click close control
       const button = screen.getByRole("button", { name: /Remove expression/ });
-      const previousHighlight = editor.querySelector("[data-selected-start]");
+      const previousHighlight = editor.querySelector("[data-query-selection]");
       const previousLabel = button.getAttribute("aria-label");
       if (method === "button") {
         button.click();
@@ -669,7 +630,7 @@ test.each([
 );
 
 function virtuallySelected(editor: HTMLElement) {
-  return [...editor.querySelectorAll("[data-selected-start]")].map((node) => node.textContent);
+  return [...editor.querySelectorAll("[data-query-selection]")].map((node) => node.textContent);
 }
 
 test.each([
@@ -731,7 +692,7 @@ test("QueryEditor follows collapsed caret targets, clears ranges, and invalidate
 
   selectSource(editor, 2, 2);
   document.dispatchEvent(new Event("selectionchange"));
-  editor.querySelector<HTMLElement>("[data-query-role='key']")!.click();
+  textPosition(editor, 2).node.parentElement!.click();
   expect(virtuallySelected(editor)).toEqual(["a=1"]);
 
   setQuery("new=2");
@@ -748,7 +709,7 @@ test("QueryEditor targets the resulting caret rather than the clicked delimiter"
 
   // click on the (, but still highlight the equation
   selectSource(editor, 2, 2);
-  editor.querySelector<HTMLElement>("[data-query-role='group-open']")!.click();
+  textPosition(editor, 0).node.parentElement!.click();
   document.dispatchEvent(new Event("selectionchange"));
   expect(virtuallySelected(editor)).toEqual(["a=1"]);
 

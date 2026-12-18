@@ -26,8 +26,12 @@ interface EditorProps {
   syntaxErrors?: readonly QuerySyntaxErrorLoc[];
 }
 
+interface VirtualSelection extends QuerySourceRange {
+  element: HTMLElement;
+}
+
 interface EditorState {
-  virtualSelection: HTMLElement | null;
+  virtualSelection: VirtualSelection | null;
   onTargetChange: (target: HTMLElement | null) => void;
   renderedValue: string | undefined;
   composing: boolean;
@@ -192,8 +196,8 @@ function removeActiveNode(
   const target = queryTargetAt(parseQuerySyntax(source), saved.focus);
   if (
     !target ||
-    state.virtualSelection.dataset.selectedStart !== String(target.start) ||
-    state.virtualSelection.dataset.selectedEnd !== String(target.end)
+    state.virtualSelection.start !== target.start ||
+    state.virtualSelection.end !== target.end
   )
     return;
 
@@ -284,7 +288,7 @@ function handleKeyDown(
         source[caret] === event.key &&
         (pair[0] !== pair[1] ||
           // a quote can be skipped only at a literal end, not at an opening or escaped quote
-          scanQuery(source).some(
+          Array.from(scanQuery(source)).some(
             (token) => token.kind === "literal" && token.start < caret && token.end === caret + 1,
           ))
       ) {
@@ -361,7 +365,7 @@ function handleDeletion(
     pair[0] === pair[1] &&
     // the caret must be not just in between quotes,
     // but it must be a valid single empty literal
-    !scanQuery(source).some(
+    !Array.from(scanQuery(source)).some(
       (token) => token.kind === "literal" && token.start === caret - 1 && token.end === caret + 1,
     )
   )
@@ -434,8 +438,7 @@ function restoreHistory(
   setValue(snapshot.value);
 }
 
-export interface EditorSpan extends QuerySourceRange {
-  role?: "key" | "operator" | "value" | "and" | "or" | "group-open" | "group-close";
+interface EditorSpan extends QuerySourceRange {
   class?: string;
 }
 
@@ -451,17 +454,20 @@ function syntaxSpans(query: string): EditorSpan[] {
     const node = pending.pop()!;
     if (node.kind === "comparison") {
       spans.push(
-        { ...node.key, role: "key", class: KEY_SPAN_CLASS },
-        { ...node.operator, role: "operator" },
-        { ...node.value, role: "value", class: VALUE_SPAN_CLASS },
+        { ...node.key, class: KEY_SPAN_CLASS },
+        { ...node.operator },
+        { ...node.value, class: VALUE_SPAN_CLASS },
       );
     } else if (node.kind === "group") {
       // draw group open/close nodes in a designated spans
       // in order to handle its highlight
-      spans.push({ ...node.open, role: "group-open" }, { ...node.close, role: "group-close" });
+      spans.push(
+        { start: node.start, end: node.start + 1 },
+        { start: node.end - 1, end: node.end },
+      );
       pending.push(node.expression);
     } else {
-      if (node.operator) spans.push({ ...node.operator, role: node.kind });
+      if (node.operator) spans.push(node.operator);
       pending.push(node.left, node.right);
     }
   }
@@ -490,10 +496,6 @@ function renderSource(
     }
 
     const element = document.createElement("span");
-    //  data-query-role attr
-    if (span.role) element.dataset.queryRole = span.role;
-    element.dataset.sourceStart = String(span.start);
-    element.dataset.sourceEnd = String(span.end);
     element.textContent = value.slice(span.start, span.end);
     if (span.class) element.className = span.class;
 
@@ -722,15 +724,15 @@ function highlightSource(
   target: QuerySourceRange | null,
   selection: SourceSelection | null,
 ): void {
-  if (state.virtualSelection && !root.contains(state.virtualSelection)) {
+  if (state.virtualSelection && !root.contains(state.virtualSelection.element)) {
     state.virtualSelection = null;
   }
   const previous = state.virtualSelection;
   if (
     target &&
     previous &&
-    previous.dataset.selectedStart === String(target.start) &&
-    previous.dataset.selectedEnd === String(target.end)
+    previous.start === target.start &&
+    previous.end === target.end
   )
     return;
 
@@ -738,7 +740,7 @@ function highlightSource(
 
   const saved = selection ?? captureSelection(root);
   // clean previous highlight
-  if (previous) previous.replaceWith(...previous.childNodes);
+  if (previous) previous.element.replaceWith(...previous.element.childNodes);
   state.virtualSelection = null;
 
   if (target) {
@@ -748,17 +750,16 @@ function highlightSource(
     range.setStart(start.node, start.offset);
     range.setEnd(end.node, end.offset);
     const highlight = root.ownerDocument.createElement("span");
-    highlight.dataset.selectedStart = String(target.start);
-    highlight.dataset.selectedEnd = String(target.end);
+    highlight.dataset.querySelection = "";
     highlight.className = VIRTUAL_SELECTION_CLASS;
     highlight.append(range.extractContents());
     range.insertNode(highlight);
-    state.virtualSelection = highlight;
+    state.virtualSelection = { element: highlight, start: target.start, end: target.end };
   }
 
   if (saved) restoreSelection(root, saved);
 
-  state.onTargetChange(state.virtualSelection);
+  state.onTargetChange(state.virtualSelection?.element ?? null);
 }
 
 function highlightBoundary(root: HTMLElement, offset: number): { node: Node; offset: number } {

@@ -35,13 +35,15 @@ export default function Home() {
     setSyntaxErrors([]);
     const next = setRangeSubstitutingQuery(query(), value);
     setRange(next.range);
-    setQuery(next.query.trim());
+    setQuery(next.query);
   }
 
   let controller: AbortController | undefined;
 
   async function runQuery() {
-    const value = query();
+    const value = query().trim();
+    if (!value) return;
+
     controller?.abort();
     const request = new AbortController();
     controller = request;
