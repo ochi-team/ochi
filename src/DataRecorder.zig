@@ -18,6 +18,7 @@ const validate = @import("store/lines.zig").validate;
 const maxLines = @import("store/data/Block.zig").maxLines;
 const Query = @import("query/Query.zig");
 const SID = @import("store/lines.zig").SID;
+const TableHeader = @import("store/data/TableHeader.zig");
 
 const deltaMs = @import("stds/time.zig").deltaMs;
 
@@ -951,52 +952,9 @@ pub fn mergeTables(
     const openTable = tb: {
         errdefer alloc.free(destinationTablePath);
 
-        var readersBuf: [amountOfTablesToMerge]*BlockReader = undefined;
-        var readers = std.ArrayList(*BlockReader).initBuffer(&readersBuf);
-        defer for (readers.items) |reader| reader.deinit(alloc);
-
-        try openTableReaders(io, alloc, &readers, tables, self.decompressionPool);
-
         var newMemTable: ?*MemTable = null;
         errdefer if (newMemTable) |memTable| memTable.deinit(alloc);
-        const blockWriter = try BlockWriter.init(alloc);
-        defer blockWriter.deinit(alloc);
-
-        const streamWriter: *TableWriter = blk: {
-            if (tableKind == .mem) {
-                const memTable = try MemTable.init(alloc);
-                newMemTable = memTable;
-                break :blk try TableWriter.initMem(alloc, memTable, self.timestampsEncoders, self.compressionPool);
-            } else {
-                var sourceCompressedSizeTotal: u64 = 0;
-                for (tables) |table| {
-                    sourceCompressedSizeTotal += table.tableHeader().compressedSize;
-                }
-                const fitsInCache = sourceCompressedSizeTotal <= merger.maxCachableTableSize(
-                    self.runtime.maxMem,
-                    self.runtime.cacheSize,
-                );
-                break :blk try TableWriter.initDisk(io, alloc, destinationTablePath, fitsInCache, self.timestampsEncoders, self.compressionPool);
-            }
-        };
-        defer streamWriter.deinit(alloc);
-
-        const tableHeader = mergeBlocks(io, alloc, self.timestampsEncoders, self.decompressionPool, streamWriter, &readers, stopped) catch |err| {
-            switch (err) {
-                error.Stopped => {
-                    if (destinationTablePath.len > 0) {
-                        fs.deleteTreeAbsolute(io, destinationTablePath) catch |deleteErr| {
-                            Logger.log(.err, "failed to delete half way merged data table after stopped", .{ .err = deleteErr });
-                        };
-                    }
-                    return err;
-                },
-                else => {
-                    Logger.log(.err, "failed to merge tables", .{ .err = err });
-                    return err;
-                },
-            }
-        };
+        const tableHeader = try self.mergeTableBlocks(io, alloc, &newMemTable, destinationTablePath, tables, tableKind, stopped);
         if (newMemTable) |memTable| {
             memTable.tableHeader = tableHeader;
         } else {
@@ -1017,6 +975,87 @@ pub fn mergeTables(
     try swapper.swapTables(self, io, alloc, tables, openTable, tableKind);
 
     if (tableKind == .mem) self.requestTableTimer(openTable);
+}
+
+fn mergeTableBlocks(
+    self: *const DataRecorder,
+    io: Io,
+    alloc: Allocator,
+    newMemTable: *?*MemTable,
+    destinationTablePath: []const u8,
+    tables: []*Table,
+    tableKind: TableKind,
+    stopped: ?*const Io.Event,
+) !TableHeader {
+    var readersBuf: [amountOfTablesToMerge]*BlockReader = undefined;
+    var readers = std.ArrayList(*BlockReader).initBuffer(&readersBuf);
+    defer for (readers.items) |reader| reader.deinit(alloc);
+
+    try openTableReaders(io, alloc, &readers, tables, self.decompressionPool);
+
+    const blockWriter = try BlockWriter.init(alloc);
+    defer blockWriter.deinit(alloc);
+
+    var sourceCompressedSize: u64 = 0;
+    var sourceUncompressedSize: u64 = 0;
+    var sourceRows: u64 = 0;
+    var sourceBlocks: u64 = 0;
+    for (tables) |table| {
+        const header = table.tableHeader();
+        sourceCompressedSize += header.compressedSize;
+        sourceUncompressedSize += header.uncompressedSize;
+        sourceRows += header.len;
+        sourceBlocks += header.blocksCount;
+    }
+
+    const streamWriter: *TableWriter = blk: {
+        if (tableKind == .mem) {
+            const memTable = try MemTable.init(alloc);
+            newMemTable.* = memTable;
+            break :blk try TableWriter.initMem(alloc, memTable, self.timestampsEncoders, self.compressionPool);
+        } else {
+            const fitsInCache = sourceCompressedSize <= merger.maxCachableTableSize(
+                self.runtime.maxMem,
+                self.runtime.cacheSize,
+            );
+            break :blk try TableWriter.initDisk(io, alloc, destinationTablePath, fitsInCache, self.timestampsEncoders, self.compressionPool);
+        }
+    };
+    defer streamWriter.deinit(alloc);
+
+    const tableHeader = mergeBlocks(io, alloc, self.timestampsEncoders, self.decompressionPool, streamWriter, &readers, stopped) catch |err| {
+        switch (err) {
+            error.Stopped => {
+                if (destinationTablePath.len > 0) {
+                    fs.deleteTreeAbsolute(io, destinationTablePath) catch |deleteErr| {
+                        Logger.log(.err, "failed to delete half way merged data table after stopped", .{ .err = deleteErr });
+                    };
+                }
+                return err;
+            },
+            else => {
+                Logger.log(.err, "failed to merge data tables", .{
+                    .destination = destinationTablePath,
+                    .sourceTables = tables.len,
+                    .sourceCompressedSize = sourceCompressedSize,
+                    .sourceUncompressedSize = sourceUncompressedSize,
+                    .sourceRows = sourceRows,
+                    .sourceBlocks = sourceBlocks,
+                    .err = err,
+                });
+                return err;
+            },
+        }
+    };
+    Logger.log(.info, "data table merge output written", .{
+        .destination = destinationTablePath,
+        .compressedSize = tableHeader.compressedSize,
+        .uncompressedSize = tableHeader.uncompressedSize,
+        .rows = tableHeader.len,
+        .blocks = tableHeader.blocksCount,
+    });
+
+    return tableHeader;
 }
 
 pub fn diskTablePath(self: *DataRecorder, alloc: Allocator, kind: TableKind) ![]const u8 {

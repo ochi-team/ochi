@@ -18,6 +18,7 @@ const BlockWriter = @import("BlockWriter.zig");
 const BlockReader = @import("BlockReader.zig");
 const CompressionPool = @import("../compression/CompressionPool.zig");
 const DecompressionPool = @import("../compression/DecompressionPool.zig");
+const TableHeader = @import("TableHeader.zig");
 
 const deltaMs = @import("../../stds/time.zig").deltaMs;
 
@@ -931,53 +932,9 @@ pub fn mergeTables(
     const openTable = tb: {
         errdefer alloc.free(destinationTablePath);
 
-        var readersBuf: [amountOfTablesToMerge]*BlockReader = undefined;
-        var readers = std.ArrayList(*BlockReader).initBuffer(&readersBuf);
-        defer for (readers.items) |reader| reader.deinit(alloc);
-
-        try openTableReaders(io, alloc, &readers, tables, self.decompressionPool);
-
         var newMemTable: ?*MemTable = null;
         errdefer if (newMemTable) |memTable| memTable.deinit(alloc);
-        var blockWriter: BlockWriter = blk: {
-            if (tableKind == .mem) {
-                newMemTable = try MemTable.empty(alloc);
-                break :blk BlockWriter.initFromMemTable(newMemTable.?, self.compressionPool);
-            } else {
-                var sourceItemsCount: u64 = 0;
-                for (tables) |table| {
-                    sourceItemsCount += table.tableHeader().entriesCount;
-                }
-                // TODO: test if we can record compressed size and make caching more reliable
-                const fitsInCache = sourceItemsCount <= maxItemsPerCachedTable(self.runtime.maxMem, self.runtime.cacheSize);
-                break :blk try BlockWriter.initFromDiskTable(io, destinationTablePath, fitsInCache, self.compressionPool);
-            }
-        };
-        defer blockWriter.deinit(alloc);
-
-        const tableHeader = MemTable.mergeBlocks(
-            io,
-            alloc,
-            &blockWriter,
-            &readers,
-            stopped,
-        ) catch |err| {
-            switch (err) {
-                // TODO: replace Stopped to Io.Cancelable.Canceled
-                error.Stopped => {
-                    if (destinationTablePath.len > 0) {
-                        fs.deleteTreeAbsolute(io, destinationTablePath) catch |deleteErr| {
-                            Logger.log(.err, "failed to delete half way merged index table after stopped", .{ .err = deleteErr });
-                        };
-                    }
-                    return err;
-                },
-                else => {
-                    Logger.log(.err, "failed to merge tables", .{ .err = err });
-                    return err;
-                },
-            }
-        };
+        const tableHeader = try self.mergeTableBlocks(io, alloc, &newMemTable, destinationTablePath, tables, tableKind, stopped);
         if (newMemTable) |memTable| {
             memTable.tableHeader = tableHeader;
         } else {
@@ -1000,6 +957,81 @@ pub fn mergeTables(
     try swapper.swapTables(self, io, alloc, tables, openTable, tableKind);
 
     if (tableKind == .mem) self.requestTableTimer(openTable);
+}
+
+fn mergeTableBlocks(
+    self: *const IndexRecorder,
+    io: Io,
+    alloc: Allocator,
+    newMemTable: *?*MemTable,
+    destinationTablePath: []const u8,
+    tables: []*Table,
+    tableKind: TableKind,
+    stopped: ?*const Io.Event,
+) !TableHeader {
+    var readersBuf: [amountOfTablesToMerge]*BlockReader = undefined;
+    var readers = std.ArrayList(*BlockReader).initBuffer(&readersBuf);
+    defer for (readers.items) |reader| reader.deinit(alloc);
+
+    try openTableReaders(io, alloc, &readers, tables, self.decompressionPool);
+
+    var sourceEntries: u64 = 0;
+    var sourceBlocks: u64 = 0;
+    for (tables) |table| {
+        const header = table.tableHeader();
+        sourceEntries += header.entriesCount;
+        sourceBlocks += header.blocksCount;
+    }
+
+    var blockWriter: BlockWriter = blk: {
+        if (tableKind == .mem) {
+            const memTable = try MemTable.empty(alloc);
+            newMemTable.* = memTable;
+            break :blk BlockWriter.initFromMemTable(memTable, self.compressionPool);
+        } else {
+            // TODO: test if we can record compressed size and make caching more reliable
+            const fitsInCache = sourceEntries <= maxItemsPerCachedTable(self.runtime.maxMem, self.runtime.cacheSize);
+            break :blk try BlockWriter.initFromDiskTable(io, destinationTablePath, fitsInCache, self.compressionPool);
+        }
+    };
+    defer blockWriter.deinit(alloc);
+
+    const tableHeader = MemTable.mergeBlocks(
+        io,
+        alloc,
+        &blockWriter,
+        &readers,
+        stopped,
+    ) catch |err| {
+        switch (err) {
+            // TODO: replace Stopped to Io.Cancelable.Canceled
+            error.Stopped => {
+                if (destinationTablePath.len > 0) {
+                    fs.deleteTreeAbsolute(io, destinationTablePath) catch |deleteErr| {
+                        Logger.log(.err, "failed to delete half way merged index table after stopped", .{ .err = deleteErr });
+                    };
+                }
+                return err;
+            },
+            else => {
+                Logger.log(.err, "failed to merge index tables", .{
+                    .destination = destinationTablePath,
+                    .sourceTables = tables.len,
+                    .sourceEntries = sourceEntries,
+                    .sourceBlocks = sourceBlocks,
+                    .err = err,
+                });
+                return err;
+            },
+        }
+    };
+    Logger.log(.info, "index table merge output written", .{
+        .destination = destinationTablePath,
+        .entries = tableHeader.entriesCount,
+        .blocks = tableHeader.blocksCount,
+    });
+
+    return tableHeader;
 }
 
 // TODO: move it to config instead of computed property
