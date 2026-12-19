@@ -1,0 +1,5 @@
+command: zig build btest && ./zig-out/bin/test
+prompt: |
+  tests fail:
+  {{.output}}
+

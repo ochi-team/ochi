@@ -16,6 +16,9 @@ export default defineConfig(({ command, mode, isPreview }) => {
     plugins: [solid({ start: true, diagnostics: true }), tailwindcss()],
     server: {
       port: 3000,
+      // native file events missed edits in this workspace,
+      // happened to me once on macos, poll
+      watch: { usePolling: true, interval: 1500 },
       proxy: {
         "/api": {
           target: env.OCHI_HOST || "http://localhost:9014",
