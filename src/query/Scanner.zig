@@ -3,9 +3,7 @@ const Allocator = std.mem.Allocator;
 
 const ErrorReporter = @import("ErrorReporter.zig");
 
-pub const Error = error{
-    SyntaxError,
-} || Allocator.Error;
+pub const Error = error{ SyntaxError, NotImplemented } || Allocator.Error;
 
 pub const ScannedToken = struct {
     token: ?Token,

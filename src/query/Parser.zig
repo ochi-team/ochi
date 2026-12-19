@@ -46,8 +46,6 @@ pub const QuerySet = struct {
 
 pub const Parser = @This();
 
-pub const ParseError = Error || error{OutOfMemory};
-
 // state
 current: usize = 0,
 
@@ -69,7 +67,7 @@ pub fn querySet(
     allocator: Allocator,
     tokens: []const Token,
     reporter: *ErrorReporter,
-) ParseError!QuerySet {
+) Error!QuerySet {
     const range = try self.timeRange(tokens, reporter);
     const ts = try self.tags(allocator, tokens, reporter);
     const q = try self.query(allocator, tokens, reporter);
@@ -83,7 +81,7 @@ pub fn querySet(
     };
 }
 
-fn timeRange(self: *Parser, tokens: []const Token, reporter: *ErrorReporter) ParseError!TimeRangeExpression {
+fn timeRange(self: *Parser, tokens: []const Token, reporter: *ErrorReporter) Error!TimeRangeExpression {
     try self.consume(tokens, .LeftSquareBracket, expectOpenSquareBracket, reporter);
     const leftHand = try self.time(tokens, reporter);
     try self.consume(tokens, .Comma, expectComaBetweenTimeValues, reporter);
@@ -106,7 +104,7 @@ fn timeRange(self: *Parser, tokens: []const Token, reporter: *ErrorReporter) Par
     return .{ left, right };
 }
 
-fn time(self: *Parser, tokens: []const Token, reporter: *ErrorReporter) ParseError!?TimeValue {
+fn time(self: *Parser, tokens: []const Token, reporter: *ErrorReporter) Error!?TimeValue {
     switch (tokens[self.current].kind) {
         // one of the values is omited, e.g. [-5m,]
         .RightSquareBracket, .Comma => {
@@ -135,7 +133,7 @@ fn time(self: *Parser, tokens: []const Token, reporter: *ErrorReporter) ParseErr
     return Error.SyntaxError;
 }
 
-fn tags(self: *Parser, allocator: Allocator, tokens: []const Token, reporter: *ErrorReporter) ParseError!?Expression {
+fn tags(self: *Parser, allocator: Allocator, tokens: []const Token, reporter: *ErrorReporter) Error!?Expression {
     if (!self.match(tokens, &.{.LeftCurlyBracket})) {
         return null;
     }
@@ -146,7 +144,7 @@ fn tags(self: *Parser, allocator: Allocator, tokens: []const Token, reporter: *E
     return expr;
 }
 
-fn query(self: *Parser, allocator: Allocator, tokens: []const Token, reporter: *ErrorReporter) ParseError!?Expression {
+fn query(self: *Parser, allocator: Allocator, tokens: []const Token, reporter: *ErrorReporter) Error!?Expression {
     if (self.current >= tokens.len) {
         return null;
     }
@@ -159,10 +157,10 @@ fn query(self: *Parser, allocator: Allocator, tokens: []const Token, reporter: *
     return expr;
 }
 
-fn pipes(self: *Parser, allocator: Allocator, tokens: []const Token) ParseError!std.ArrayList(PipeEpxpression) {
+fn pipes(self: *Parser, allocator: Allocator, tokens: []const Token) Error!std.ArrayList(PipeEpxpression) {
     if (tokens[self.current..].len > 0) {
         // TODO: implement me
-        unreachable;
+        return error.NotImplemented;
     }
 
     _ = allocator;
@@ -177,7 +175,7 @@ fn boolean(
     tokens: []const Token,
     allowsOps: []const TokenKind,
     reporter: *ErrorReporter,
-) ParseError!Expression {
+) Error!Expression {
     var expr = try self.conjunction(allocator, tokens, allowsOps, reporter);
 
     while (self.match(tokens, &.{.Or})) {
@@ -198,7 +196,7 @@ fn conjunction(
     tokens: []const Token,
     allowsOps: []const TokenKind,
     reporter: *ErrorReporter,
-) ParseError!Expression {
+) Error!Expression {
     var expr = try self.equality(allocator, tokens, allowsOps, reporter);
 
     while (self.match(tokens, &.{.And}) or self.matchEquality(tokens, allowsOps)) {
@@ -244,7 +242,7 @@ fn equality(
     tokens: []const Token,
     allowsOps: []const TokenKind,
     reporter: *ErrorReporter,
-) ParseError!Expression {
+) Error!Expression {
     const start = self.current;
     var expr = try self.primary(allocator, tokens, allowsOps, reporter);
 
@@ -306,7 +304,7 @@ fn primary(
     tokens: []const Token,
     allowsOps: []const TokenKind,
     reporter: *ErrorReporter,
-) ParseError!Expression {
+) Error!Expression {
     if (self.match(tokens, &.{.Literal})) {
         return .{ .literal = tokens[self.current - 1].lexeme };
     }
