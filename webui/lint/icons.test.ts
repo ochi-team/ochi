@@ -1,49 +1,36 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-
-const root = fileURLToPath(new URL("../", import.meta.url));
-const oxlint = join(root, "node_modules/oxlint/bin/oxlint");
+import { isInvalidSvg, type JSXChild, type JSXElement } from "./icons";
 
 test("svg requires exactly one use child", () => {
-  const dir = mkdtempSync(join(root, ".svg-rule-test-"));
-  try {
-    function check(source: string, errors: number) {
-      const file = join(dir, "icon.tsx");
-      writeFileSync(file, `export const Icon = () => (${source});\n`);
-      const result = spawnSync(
-        process.execPath,
-        [oxlint, "--config", "oxlint.config.ts", "--format", "json", file],
-        {
-          cwd: root,
-          encoding: "utf8",
-        },
-      );
-      expect(result.error).toBeUndefined();
-      const output = JSON.parse(result.stdout);
-      expect(
-        output.diagnostics.filter(
-          (diagnostic: { code: string }) => diagnostic.code === "icons(svg-use-only)",
-        ),
-      ).toHaveLength(errors);
-    }
+  const use = element("use");
+  const path = element("path");
+  const text: JSXChild = { type: "JSXText" };
+  const expression: JSXChild = { type: "JSXExpressionContainer" };
+  const fragment: JSXChild = { type: "JSXFragment", children: [use] };
 
-    check('<svg><use href="/icons.svg#play" /></svg>', 0);
-    check('<svg>\n  <use href="/icons.svg#play" />\n</svg>', 0);
-    check("<div><span /></div>", 0);
-    check('<svg>/* comment */<use href="/icons.svg#play" /></svg>', 0);
-    check("<svg />", 1);
-    check("<svg></svg>", 1);
-    check('<svg><path d="M0 0" /></svg>', 1);
-    check("<svg><use /><use /></svg>", 1);
-    check("<svg><use /><path /></svg>", 1);
-    check("<svg>text<use /></svg>", 0);
-    check("<svg>{icon}</svg>", 1);
-    check("<svg>{/* comment */}<use /></svg>", 1);
-    check("<svg><><use /></></svg>", 1);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+  function check(name: string, children: JSXChild[], invalid: boolean) {
+    expect(isInvalidSvg(element(name, children))).toBe(invalid);
   }
+
+  check("svg", [use], false);
+  check("svg", [text, use, text], false);
+  check("div", [element("span")], false);
+  // The parser represents text outside braces, including /* comment */, as JSXText.
+  check("svg", [text, use], false);
+
+  check("svg", [], true);
+  check("svg", [path], true);
+  check("svg", [use, use], true);
+  check("svg", [use, path], true);
+  check("svg", [expression], true);
+  check("svg", [expression, use], true);
+  check("svg", [fragment], true);
 });
+
+function element(name: string, children: JSXChild[] = []): JSXElement {
+  return {
+    type: "JSXElement",
+    openingElement: { name: { type: "JSXIdentifier", name } },
+    children,
+  };
+}
