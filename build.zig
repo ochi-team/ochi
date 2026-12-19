@@ -13,6 +13,9 @@
 //
 // build sack - runs soak testing from apps/sack
 //
+// build bench - runs the benchmarks, args after -- filter them by name
+// build bbench - builds the benchmarks into zig-out/bin/bench
+//
 // build kcov - runs unit tests and reports its coverage
 //
 // build check - editor command, used internally in zls
@@ -172,6 +175,27 @@ pub fn build(b: *std.Build) void {
         .{ .name = "xev", .module = xev.module("xev") },
     };
 
+    // ------- benchmarks harness -------
+    //
+    // CodSpeed instrument-hooks is a git submodule,
+    // init it with: git submodule update --init bench/instrument-hooks
+
+    const codspeedModule = b.createModule(.{
+        .root_source_file = b.path("bench/codspeed.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    codspeedModule.addCSourceFile(.{
+        .file = b.path("bench/instrument-hooks/dist/core.c"),
+        // the generated C code has harmless warnings
+        .flags = &.{ "-std=c11", "-Wno-format", "-Wno-unused-variable", "-Wno-unused-parameter", "-Wno-unused-but-set-variable" },
+    });
+    codspeedModule.addIncludePath(b.path("bench/instrument-hooks/includes"));
+    const benchImports = imports ++ [_]std.Build.Module.Import{
+        .{ .name = "codspeed", .module = codspeedModule },
+    };
+
     // ------- executables -------
 
     const executables = executable.addExecutables(b, target, optimize, &.{
@@ -195,10 +219,16 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "cli", .module = cliModule },
             },
         },
+        .{
+            .id = .bench,
+            .root = b.path("src/bench.zig"),
+            .imports = &benchImports,
+        },
     });
     const exe = executables.get(.ochi);
     const scooby_exe = executables.get(.scooby);
     const sack_exe = executables.get(.sack);
+    const bench_exe = executables.get(.bench);
 
     // ------- run steps -------
 
@@ -219,6 +249,12 @@ pub fn build(b: *std.Build) void {
             .artifact = sack_exe,
             .step = "sack",
             .description = "Run the external-server single-record smoke check",
+            .forwardArgs = true,
+        },
+        .{
+            .artifact = bench_exe,
+            .step = "bench",
+            .description = "Run the benchmarks, args filter them by name",
             .forwardArgs = true,
         },
     });
@@ -330,6 +366,13 @@ pub fn build(b: *std.Build) void {
             .destination = .{ .step = .{
                 .name = "btest",
                 .description = "Build and install bin/test for the main app without running tests",
+            } },
+        },
+        .{
+            .artifact = bench_exe,
+            .destination = .{ .step = .{
+                .name = "bbench",
+                .description = "Build and install bin/bench without running the benchmarks",
             } },
         },
     });
