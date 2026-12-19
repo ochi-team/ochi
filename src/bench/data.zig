@@ -32,7 +32,13 @@ const paths = [_][]const u8{
 /// Generates lines of `streams` streams with `linesPerStream` lines each,
 /// all the memory belongs to the arena.
 pub fn generate(arena: Allocator, streams: usize, linesPerStream: usize) !Lines {
-    var prng: std.Random.DefaultPrng = .init(0x0c41);
+    return generateFrom(arena, streams, linesPerStream, 0);
+}
+
+/// Generates the lines `firstLine..firstLine + linesPerStream` of every stream,
+/// so the calls with consecutive ranges give the same streams in consecutive time ranges.
+pub fn generateFrom(arena: Allocator, streams: usize, linesPerStream: usize, firstLine: usize) !Lines {
+    var prng: std.Random.DefaultPrng = .init(0x0c41 +% firstLine);
     const rand = prng.random();
 
     const sids = try arena.alloc(SID, streams);
@@ -50,7 +56,7 @@ pub fn generate(arena: Allocator, streams: usize, linesPerStream: usize) !Lines 
             // lines come slightly out of order, as from concurrent clients
             const jitter = rand.uintLessThan(u64, stepNs);
             line.* = .{
-                .timestampNs = startNs + i * stepNs + jitter,
+                .timestampNs = startNs + (firstLine + i) * stepNs + jitter,
                 .fields = .view(try generateFields(arena, rand, app, env, host)),
             };
         }

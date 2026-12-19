@@ -9,6 +9,7 @@ const ingest = @import("bench/ingest.zig");
 const query = @import("bench/query.zig");
 const loql = @import("bench/loql.zig");
 const pprof = @import("bench/pprof.zig");
+const merge = @import("bench/merge.zig");
 
 pub fn main(init: std.process.Init) !void {
     // the release server allocator
@@ -27,6 +28,7 @@ pub fn main(init: std.process.Init) !void {
     try query.run(&h, io, alloc);
     try loql.run(&h, alloc);
     try pprof.run(&h, io, alloc);
+    try merge.run(&h, io, alloc);
 
     try h.finish();
 }
