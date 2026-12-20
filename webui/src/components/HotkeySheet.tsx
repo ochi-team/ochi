@@ -3,6 +3,7 @@ import { formatForDisplay, type HotkeyPlatform, type AppHotkey } from "@tanstack
 import { browserPlatform, HotkeysProvider, useAppHotkeyList, useHotkey } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 import { useDismiss } from "@/modules/dialog";
+import { createOnboard } from "@/modules/onboard";
 import Button from "@/components/ui/Button";
 
 function hotkeysByScope(hostKeyList: AppHotkey[], platform: HotkeyPlatform) {
@@ -88,7 +89,13 @@ function Sheet(props: { close: () => void; root: () => HTMLElement | undefined }
 
 export default function HotkeySheet() {
   const [open, setOpen] = createSignal(false);
-  useHotkey(appHotkeys.hotkeysOpen, () => setOpen((prev) => !prev));
+  const onboard = createOnboard("hotkeys");
+  useHotkey(appHotkeys.hotkeysOpen, toggle);
+
+  function toggle() {
+    if (!open()) onboard.complete();
+    setOpen((prev) => !prev);
+  }
 
   const close = () => setOpen(false);
 
@@ -108,7 +115,9 @@ export default function HotkeySheet() {
         aria-haspopup="dialog"
         aria-expanded={open() ? "true" : "false"}
         aria-controls="keyboard-shortcuts"
-        onClick={() => setOpen((prev) => !prev)}
+        data-onboard={onboard.pending() ? "" : undefined}
+        class="motion-safe:data-onboard:animate-[hotkey-highlight_2s_ease-in-out_infinite] motion-reduce:data-onboard:ring-2 motion-reduce:data-onboard:ring-dark-ring"
+        onClick={toggle}
       >
         ?
       </Button>
