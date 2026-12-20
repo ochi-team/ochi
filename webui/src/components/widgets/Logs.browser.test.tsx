@@ -1,0 +1,111 @@
+import { render } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
+import { expect, test, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type { LogEntry } from "@/client/query";
+import { HotkeysProvider } from "@/modules/hotkeys";
+import { appHotkeys } from "@/modules/keymap";
+import "@/App.css";
+import Logs from "./Logs";
+
+vi.mock("@/client/query", async (original) => ({
+  ...(await original<typeof import("@/client/query")>()),
+  queryLogs: vi.fn(),
+}));
+
+const lines: LogEntry[] = [
+  { _time: "2026-12-12T14:07:06Z", _msg: "first" },
+  { _time: "2026-12-12T14:07:05Z", _msg: "second" },
+  { _time: "2026-12-11T23:59:59Z", _msg: "third" },
+];
+
+function selectedMessages() {
+  return Array.from(document.querySelectorAll('tr[aria-selected="true"]')).map(
+    (row) => row.lastElementChild?.textContent,
+  );
+}
+
+test.each(["j", "k"])(
+  "mouse movement and keyboard navigation replace each other's selection",
+  async (firstKey) => {
+    render(() => (
+      <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
+        <Logs lines={lines} pending={false} error="" />
+      </HotkeysProvider>
+    ));
+    flush();
+    const first = page.getByText("first", { exact: true });
+    const second = page.getByText("second", { exact: true });
+    const third = page.getByText("third", { exact: true });
+
+    expect(selectedMessages()).toEqual([]);
+    await userEvent.keyboard(firstKey);
+    expect(selectedMessages()).toEqual(["first"]);
+
+    await first.hover();
+    expect(selectedMessages()).toEqual(["first"]);
+
+    await userEvent.keyboard("j");
+    expect(selectedMessages()).toEqual(["second"]);
+
+    await first.hover({ position: { x: 2, y: 2 } });
+    expect(selectedMessages()).toEqual(["first"]);
+
+    await userEvent.keyboard("j");
+    expect(selectedMessages()).toEqual(["second"]);
+
+    await userEvent.keyboard("jj");
+    expect(selectedMessages()).toEqual(["third"]);
+    await userEvent.keyboard("kkk");
+    expect(selectedMessages()).toEqual(["first"]);
+
+    await third.hover();
+    expect(selectedMessages()).toEqual(["third"]);
+
+    await userEvent.keyboard("k");
+    expect(selectedMessages()).toEqual(["second"]);
+
+    await second.hover();
+    await first.hover();
+    expect(selectedMessages()).toEqual(["first"]);
+
+    await page.getByRole("status").hover();
+    expect(selectedMessages()).toEqual([]);
+  },
+);
+
+test("logs reset selection on new results and ignore empty or pending results", async () => {
+  const [results, setResults] = createSignal(lines);
+  const [pending, setPending] = createSignal(false);
+  render(() => (
+    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
+      <Logs lines={results()} pending={pending()} error="" />
+    </HotkeysProvider>
+  ));
+  flush();
+
+  await userEvent.keyboard("jj");
+  expect(selectedMessages()).toEqual(["second"]);
+
+  setResults([{ _msg: "replacement" }]);
+  flush();
+  expect(selectedMessages()).toEqual([]);
+  await userEvent.keyboard("k");
+  expect(selectedMessages()).toEqual(["replacement"]);
+
+  setPending(true);
+  flush();
+  await userEvent.keyboard("jk");
+  expect(selectedMessages()).toEqual([]);
+
+  setResults([]);
+  setPending(false);
+  flush();
+  await userEvent.keyboard("jk");
+  expect(selectedMessages()).toEqual([]);
+
+  setResults(lines);
+  flush();
+  await userEvent.keyboard("j");
+  expect(selectedMessages()).toEqual(["first"]);
+});

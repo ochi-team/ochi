@@ -1,7 +1,18 @@
-import { render, screen, within } from "@solidjs/testing-library";
+import { render as renderComponent, screen, within } from "@solidjs/testing-library";
+import type { JSX } from "@solidjs/web";
+import { HotkeysProvider } from "@/modules/hotkeys";
+import { appHotkeys } from "@/modules/keymap";
 import { flush } from "solid-js";
 import { expect, test } from "vitest";
 import Logs from "./Logs";
+
+function render(ui: () => JSX.Element) {
+  return renderComponent(() => (
+    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
+      {ui()}
+    </HotkeysProvider>
+  ));
+}
 
 test("logs group UTC dates and show time, severity, message and fields", () => {
   render(() => (
