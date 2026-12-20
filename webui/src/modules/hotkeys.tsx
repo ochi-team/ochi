@@ -59,7 +59,7 @@ export function saveCustomHotkeys(custom: CustomHotkeys) {
 export function HotkeysProvider(
   props: ParentProps<{
     scope: string;
-    exclusive?: boolean;
+    exclusive?: boolean | { allow: string[] };
     appHotkeys?: AppHotkeys;
     customHotkeys?: CustomHotkeys;
     onCustomHotkeysChange?: (custom: CustomHotkeys) => void;

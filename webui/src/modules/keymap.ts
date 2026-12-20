@@ -24,4 +24,5 @@ export const appHotkeys = defineAppHotkeys({
   close: { hotkey: "Escape", meta: { name: "Close", scope: "Navigation" } },
 
   hotkeysOpen: { hotkey: "?", meta: { name: "Keyboard shortcuts", scope: "" } },
+  hotkeysToggle: { hotkey: "Mod+.", meta: { name: "Toggle shortcut button", scope: "" } },
 });

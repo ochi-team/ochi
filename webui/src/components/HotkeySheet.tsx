@@ -89,8 +89,15 @@ function Sheet(props: { close: () => void; root: () => HTMLElement | undefined }
 
 export default function HotkeySheet() {
   const [open, setOpen] = createSignal(false);
+  const [visible, setVisible] = createSignal(true);
   const onboard = createOnboard("hotkeys");
   useHotkey(appHotkeys.hotkeysOpen, toggle);
+  useHotkey(appHotkeys.hotkeysToggle, toggleVisible, { ignoreInputs: false });
+
+  function toggleVisible() {
+    setOpen(false);
+    setVisible((prev) => !prev);
+  }
 
   function toggle() {
     if (!open()) onboard.complete();
@@ -108,21 +115,23 @@ export default function HotkeySheet() {
       }}
       class="fixed right-ds-20 bottom-ds-20 z-20"
     >
-      <Button
-        variant="help"
-        type="button"
-        aria-label="Keyboard shortcuts"
-        aria-haspopup="dialog"
-        aria-expanded={open() ? "true" : "false"}
-        aria-controls="keyboard-shortcuts"
-        data-onboard={onboard.pending() ? "" : undefined}
-        class="motion-safe:data-onboard:animate-[hotkey-highlight_2s_ease-in-out_infinite] motion-reduce:data-onboard:ring-2 motion-reduce:data-onboard:ring-dark-ring"
-        onClick={toggle}
-      >
-        ?
-      </Button>
+      <Show when={visible()}>
+        <Button
+          variant="help"
+          type="button"
+          aria-label="Keyboard shortcuts"
+          aria-haspopup="dialog"
+          aria-expanded={open() ? "true" : "false"}
+          aria-controls="keyboard-shortcuts"
+          data-onboard={onboard.pending() ? "" : undefined}
+          class="motion-safe:data-onboard:animate-[hotkey-highlight_2s_ease-in-out_infinite] motion-reduce:data-onboard:ring-2 motion-reduce:data-onboard:ring-dark-ring"
+          onClick={toggle}
+        >
+          ?
+        </Button>
+      </Show>
       <Show when={open()}>
-        <HotkeysProvider scope="hotkeys" exclusive>
+        <HotkeysProvider scope="hotkeys" exclusive={{ allow: ["global"] }}>
           <Sheet close={close} root={() => root} />
         </HotkeysProvider>
       </Show>
