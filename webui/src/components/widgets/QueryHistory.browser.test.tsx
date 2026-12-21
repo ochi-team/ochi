@@ -52,6 +52,18 @@ test("history mouse movement overrides keyboard selection within the same option
   await third.hover({ position: { x: 2, y: 2 } });
   expect(selectedQueries()).toEqual(["query 2"]);
 
+  const summary = page.getByText("History", { exact: false });
+  await summary.hover();
+  expect(selectedQueries()).toEqual([]);
+
+  await userEvent.keyboard("k");
+  expect(selectedQueries()).toEqual(["query 1"]);
+
+  await third.hover();
+  expect(selectedQueries()).toEqual(["query 2"]);
+  await summary.hover();
+  expect(selectedQueries()).toEqual([]);
+
   await userEvent.keyboard("{Enter}");
   expect(setQuery.mock.calls).toEqual([["query 2"]]);
 

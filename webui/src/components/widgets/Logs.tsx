@@ -2,8 +2,7 @@ import { createMemo, For, Show } from "solid-js";
 import { Alert } from "@kobalte/core/alert";
 import type { JsonValue, LogEntry } from "@/client/query";
 import LogsSkeleton from "./LogsSkeleton";
-import { useHotkey } from "@/modules/hotkeys";
-import { appHotkeys } from "@/modules/keymap";
+import { createNavigatable } from "@/modules/navigation";
 
 const SEVERITY_KEYS = ["level", "lvl", "@level", "severity"];
 
@@ -44,59 +43,13 @@ export default function Logs(props: LogsProps) {
 }
 
 function LogResults(props: { lines: LogEntry[] }) {
-  const navigation = createMemo(() => {
-    const groups = groupLogs(props.lines);
-    return {
-      groups,
-      rows: groups.flatMap((group) => group.lines),
-      position: -1,
-      active: null as HTMLTableRowElement | null,
-    };
+  const groups = createMemo(() => groupLogs(props.lines));
+  const { point, select } = createNavigatable(() => groups().flatMap((group) => group.lines), {
+    scrollMarginTop: (line) => line.header!.getBoundingClientRect().height,
   });
-  let scroller!: HTMLDivElement;
-
-  function select(row: HTMLTableRowElement | null) {
-    const state = navigation();
-    if (state.active === row) return;
-    state.active?.removeAttribute("aria-selected");
-    row?.setAttribute("aria-selected", "true");
-    state.active = row;
-  }
-
-  function move(delta: number) {
-    const state = navigation();
-    if (!state.rows.length) return;
-    let index = 0;
-    if (state.position >= 0) {
-      index = Math.max(0, Math.min(state.rows.length - 1, state.position + delta));
-    }
-    const row = state.rows[index]!.row!;
-
-    const bounds = row.getBoundingClientRect();
-    const viewport = scroller.getBoundingClientRect();
-    const header = row.parentElement!.querySelector("th")!;
-    const top = viewport.top + header.getBoundingClientRect().height;
-    let scrollDelta = 0;
-    if (bounds.top < top) scrollDelta = bounds.top - top;
-    else if (bounds.bottom > viewport.bottom) scrollDelta = bounds.bottom - viewport.bottom;
-    state.position = index;
-    select(row);
-    if (scrollDelta) scroller.scrollTop = Math.floor(scroller.scrollTop + scrollDelta);
-  }
-
-  function point(event: PointerEvent) {
-    if (event.pointerType === "touch") return;
-    const row = (event.target as Element).closest<HTMLTableRowElement>("tr[data-log-index]");
-    if (row) navigation().position = Number(row.dataset.logIndex);
-    select(row);
-  }
-
-  useHotkey(appHotkeys.down, () => move(1));
-  useHotkey(appHotkeys.up, () => move(-1));
 
   return (
     <div
-      ref={scroller}
       class="min-h-0 flex-1 overflow-auto"
       tabindex={0}
       onPointerMove={point}
@@ -114,11 +67,14 @@ function LogResults(props: { lines: LogEntry[] }) {
               <th>Message</th>
             </tr>
           </thead>
-          <For each={navigation().groups}>
+          <For each={groups()}>
             {(group) => (
               <tbody>
                 <tr>
                   <th
+                    ref={(header) => {
+                      for (const line of group.lines) line.header = header;
+                    }}
                     colspan={3}
                     scope="rowgroup"
                     class="sticky top-0 border-y border-gray-6 bg-gray-2 px-ds-12 py-ds-8 font-sans text-12 font-medium text-gray-11"
@@ -130,9 +86,9 @@ function LogResults(props: { lines: LogEntry[] }) {
                   {(line) => (
                     <tr
                       ref={(row) => {
-                        line.row = row;
+                        line.element = row;
                       }}
-                      data-log-index={line.index}
+                      data-navigation-index={line.index}
                       class="aria-selected:bg-gray-2 [&[aria-selected=true]>td:first-child]:border-log-selection-border"
                     >
                       <td class="w-[116px] border-l-2 border-transparent py-ds-5 pr-ds-8 pl-ds-12 align-top text-12 whitespace-nowrap text-gray-11">
@@ -170,19 +126,20 @@ type Group = {
 
 type GrouppedLine = Line & {
   index: number;
-  row: HTMLTableRowElement | null;
+  element: HTMLTableRowElement | null;
+  header: HTMLElement | null;
 };
 
 function groupLogs(lines: LogEntry[]) {
   const groups: Group[] = [];
   for (const [index, entry] of lines.entries()) {
-    const line = { ...logRow(entry), index, row: null };
+    const line = logRow(entry);
     let group = groups.at(-1);
     if (!group || group.date !== line.date) {
       group = { date: line.date, lines: [] };
       groups.push(group);
     }
-    group.lines.push(line);
+    group.lines.push({ ...line, index, element: null, header: null });
   }
   return groups;
 }

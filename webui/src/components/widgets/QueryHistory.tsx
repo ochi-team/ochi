@@ -1,10 +1,11 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 import { Button } from "@kobalte/core/button";
 
 import Keycap from "@/components/ui/Keycap";
 import { HotkeysProvider, useHotkey, useHotkeyLabel } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
 import { useDismiss } from "@/modules/dialog";
+import { createNavigatable } from "@/modules/navigation";
 
 interface HistoryItemsProps {
   history: readonly string[];
@@ -12,60 +13,36 @@ interface HistoryItemsProps {
 }
 
 function HistoryItems(props: HistoryItemsProps) {
-  const navigation = createMemo(() => ({
-    items: props.history.map((query, index) => ({
-      query,
-      index,
-      element: null as HTMLButtonElement | null,
-    })),
-    position: 0,
-  }));
+  const { items, current, point, select } = createNavigatable(
+    () =>
+      props.history.map((query, index) => ({
+        query,
+        index,
+        element: null as HTMLButtonElement | null,
+      })),
+    { initialPosition: 0, ignoreInputs: false },
+  );
 
-  useHotkey(appHotkeys.down, () => move(1), { ignoreInputs: false });
-  useHotkey(appHotkeys.up, () => move(-1), { ignoreInputs: false });
   useHotkey(
     appHotkeys.select,
     () => {
-      const state = navigation();
-      const query = state.items[state.position]?.query;
+      const query = current()?.query;
       if (query) props.select(query);
     },
     { ignoreInputs: false },
   );
-
-  function move(delta: number) {
-    const state = navigation();
-    if (!state.items.length) return;
-    const index = Math.max(0, Math.min(state.items.length - 1, state.position + delta));
-    highlight(index);
-    state.items[index]!.element!.scrollIntoView({ block: "nearest" });
-  }
-
-  function point(event: PointerEvent) {
-    if (event.pointerType === "touch") return;
-    const option = (event.target as Element).closest<HTMLElement>("[data-history-index]");
-    if (option) highlight(Number(option.dataset.historyIndex));
-  }
-
-  function highlight(index: number) {
-    const state = navigation();
-    if (state.position === index) return;
-
-    state.items[state.position]!.element!.setAttribute("aria-selected", "false");
-    state.items[index]!.element!.setAttribute("aria-selected", "true");
-    state.position = index;
-  }
 
   return (
     <div
       // pointer move hits on mouse move,
       // mouse enter would skip it
       onPointerMove={point}
+      onPointerLeave={() => select(null)}
       role="listbox"
       aria-label="Query history"
       class="absolute top-9 right-0 z-10 max-h-80 w-[min(480px,90vw)] overflow-auto rounded-8 border border-gray-6 bg-gray-2 p-ds-12 shadow-xl"
     >
-      <For each={navigation().items} fallback={<p>No query history</p>}>
+      <For each={items()} fallback={<p>No query history</p>}>
         {(item) => (
           <Button
             ref={(element) => {
@@ -73,7 +50,7 @@ function HistoryItems(props: HistoryItemsProps) {
             }}
             type="button"
             role="option"
-            data-history-index={item.index}
+            data-navigation-index={item.index}
             // 0 is default, then it overrides it using point or move actions
             aria-selected={item.index === 0 ? "true" : "false"}
             class="block w-full rounded-4 p-ds-8 text-left font-mono aria-selected:bg-gray-3"
