@@ -25,16 +25,8 @@ pub fn write(self: *Sink, alloc: Allocator, result: *const QueryResult) !void {
     try self.lines.ensureUnusedCapacity(alloc, result.len);
     var fields: std.ArrayList(Field) = .empty;
     defer fields.deinit(alloc);
-    try fields.ensureUnusedCapacity(alloc, result.invariants.items.len + result.columns.items.len);
     for (result.timestamps.items, 0..) |ts, row| {
-        fields.clearRetainingCapacity();
-        for (result.invariants.items) |col| {
-            fields.appendAssumeCapacity(.{ .key = col.key, .value = col.values[0] });
-        }
-        for (result.columns.items) |col| {
-            const value = col.values[row];
-            if (value.len != 0) fields.appendAssumeCapacity(.{ .key = col.key, .value = value });
-        }
+        try result.rowFields(alloc, row, &fields);
         self.lines.appendAssumeCapacity(.{ .timestampNs = ts, .fields = try copyFields(alloc, fields.items) });
     }
 }

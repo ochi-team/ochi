@@ -1199,6 +1199,21 @@ pub fn queryLines(self: *DataRecorder, io: Io, requestArena: Allocator, sids: []
     }
 }
 
+pub fn firstMatchingLine(self: *DataRecorder, io: Io, arena: Allocator, sids: []const SID) !?Line {
+    if (sids.len == 0) return null;
+
+    var tables = try self.getTables(io, arena, 0, std.math.maxInt(u64));
+    defer {
+        for (tables.items) |table| table.release(io);
+        tables.deinit(arena);
+    }
+
+    for (tables.items) |table| {
+        if (try table.firstMatchingLine(io, arena, self.timestampsEncoders, self.decompressionPool, sids)) |line| return line;
+    }
+    return null;
+}
+
 pub fn getTables(self: *DataRecorder, io: Io, alloc: Allocator, start: u64, end: u64) !std.ArrayList(*Table) {
     self.mxTables.lockUncancelable(io);
     defer self.mxTables.unlock(io);

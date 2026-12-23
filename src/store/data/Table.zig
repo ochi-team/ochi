@@ -16,6 +16,7 @@ const TimestampsEncoder = @import("../data/TimestampsEncoder.zig");
 const DecompressionPool = @import("../compression/DecompressionPool.zig");
 
 const SID = @import("../lines.zig").SID;
+const Line = @import("../lines.zig").Line;
 const Query = @import("../../query/Query.zig");
 
 const catalog = @import("../table/catalog.zig");
@@ -472,6 +473,38 @@ fn readBuf(dst: []u8, src: []const u8, offset: u64) !usize {
     return n;
 }
 
+pub fn firstMatchingLine(
+    self: *Table,
+    io: Io,
+    alloc: Allocator,
+    timestampsEncoders: *TimestampsEncoder.TimestampsEncoderPool,
+    decompressionPool: *DecompressionPool,
+    sids: []const SID,
+) !?Line {
+    if (sids.len == 0) return null;
+    std.debug.assert(std.sort.isSorted(SID, sids, {}, SID.sortLessThan));
+
+    const scratch = self.alloc;
+    for (self.indexBlockHeaders, 0..) |header, i| {
+        const first = std.sort.lowerBound(SID, sids, header.sid, SID.order);
+        if (first == sids.len) break;
+
+        if (i + 1 < self.indexBlockHeaders.len and self.indexBlockHeaders[i + 1].sid.lessThan(sids[first])) continue;
+
+        var headers = try self.readBlockHeaders(io, scratch, decompressionPool, header);
+        defer headers.deinit(scratch);
+
+        for (headers.items) |blockHeader| {
+            const n = std.sort.lowerBound(SID, sids, blockHeader.sid, SID.order);
+            if (n == sids.len) break;
+            if (!sids[n].eql(blockHeader.sid)) continue;
+
+            if (try BlockQuery.firstLine(self, io, alloc, timestampsEncoders, decompressionPool, blockHeader)) |line| return line;
+        }
+    }
+    return null;
+}
+
 pub fn queryLines(
     self: *Table,
     io: Io,
@@ -523,13 +556,8 @@ pub fn queryLines(
             continue;
         }
 
-        var blockHeaders = std.ArrayList(BlockHeader).empty;
+        var blockHeaders = try self.readBlockHeaders(io, alloc, decompressionPool, indexBlockHeader);
         defer blockHeaders.deinit(alloc);
-        const indexBuffer = try alloc.alloc(u8, indexBlockHeader.size);
-        defer alloc.free(indexBuffer);
-        n = try self.readIndex(io, indexBuffer, indexBlockHeader.offset);
-        std.debug.assert(indexBuffer.len == n);
-        try BlockHeader.decodeIndexWindow(io, alloc, decompressionPool, &blockHeaders, indexBuffer, indexBlockHeader);
 
         var blockHeadersToRead = blockHeaders.items;
         while (blockHeadersToRead.len > 0) {
@@ -588,13 +616,8 @@ fn queryLinesAllBlocks(
             continue;
         }
 
-        var blockHeaders = std.ArrayList(BlockHeader).empty;
+        var blockHeaders = try self.readBlockHeaders(io, alloc, decompressionPool, indexBlockHeader);
         defer blockHeaders.deinit(alloc);
-        const indexBuffer = try alloc.alloc(u8, indexBlockHeader.size);
-        defer alloc.free(indexBuffer);
-        const n = try self.readIndex(io, indexBuffer, indexBlockHeader.offset);
-        std.debug.assert(indexBuffer.len == n);
-        try BlockHeader.decodeIndexWindow(io, alloc, decompressionPool, &blockHeaders, indexBuffer, indexBlockHeader);
 
         // TODO: research apache fusion query pushdown for almost sorted data,
         // it's our case when the blocks may intersect, but the sorting is "Inexact":
@@ -616,6 +639,23 @@ fn queryLinesAllBlocks(
             );
         }
     }
+}
+
+fn readBlockHeaders(
+    self: *Table,
+    io: Io,
+    alloc: Allocator,
+    decompressionPool: *DecompressionPool,
+    header: IndexBlockHeader,
+) !std.ArrayList(BlockHeader) {
+    var headers: std.ArrayList(BlockHeader) = .empty;
+    errdefer headers.deinit(alloc);
+    const buffer = try alloc.alloc(u8, header.size);
+    defer alloc.free(buffer);
+    const n = try self.readIndex(io, buffer, header.offset);
+    std.debug.assert(buffer.len == n);
+    try BlockHeader.decodeIndexWindow(io, alloc, decompressionPool, &headers, buffer, header);
+    return headers;
 }
 
 fn indexBlockHeaderSidLowerBoundOrder(ctx: SID, self: IndexBlockHeader) std.math.Order {

@@ -335,6 +335,38 @@ test "queryBlock appends owned filtered rows to sink" {
     try f(alloc, io, &sink, 4, 5, "app", "worker", &expected);
 }
 
+test "firstLine returns one owned row" {
+    const f = struct {
+        fn f(columns: []const TestColumn, expectedFields: []const Field) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            const line = sample: {
+                var fx = try Fixture.init(io, alloc, columns, null);
+                defer fx.deinit(io, alloc);
+                break :sample (try BlockQuery.firstLine(fx.table, io, alloc, fx.timestampsEncoders, fx.decompressionPool, fx.blockHeader)).?;
+            };
+            defer lines.freeFields(alloc, line.fields);
+
+            const T = struct { timestampNs: u64, fields: []const Field };
+            try testing.expectEqualDeep(
+                T{ .timestampNs = 1, .fields = expectedFields },
+                T{ .timestampNs = line.timestampNs, .fields = line.fields.items },
+            );
+        }
+    }.f;
+    try f(&.{
+        .{ .name = "app", .values = &.{ "worker", "worker" } },
+        .{ .name = "level", .values = &.{ "info", "warn" } },
+        .{ .name = "optional", .values = &.{ "", "present" } },
+    }, &.{
+        .{ .key = "app", .value = "worker" },
+        .{ .key = "level", .value = "info" },
+    });
+    try f(&.{.{ .name = "app", .values = &.{ "worker", "worker" } }}, &.{
+        .{ .key = "app", .value = "worker" },
+    });
+}
+
 test "query time range with fields and cache reuse" {
     const alloc = testing.allocator;
     const io = testing.io;

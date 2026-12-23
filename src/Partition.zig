@@ -345,6 +345,29 @@ pub fn queryLines(
     return self.data.queryLines(io, requestArena, sidsRes.sids.items, query, sink);
 }
 
+pub const Example = struct {
+    tag: Field,
+    line: Line,
+};
+
+pub fn example(
+    self: *Partition,
+    io: Io,
+    arena: Allocator,
+    alloc: Allocator,
+    tenantID: u64,
+    memBlocksCache: *Cache(*MemBlock),
+    indexQueryCache: *Cache(*QueryIndexCacheValue),
+) !?Example {
+    const tag = try self.index.firstTag(io, arena, alloc, tenantID, memBlocksCache) orelse return null;
+    const tags: Query.FilterExpression = .{ .predicate = .{ .key = tag.key, .value = tag.value, .op = .equal } };
+    var sids = try self.index.querySIDs(io, arena, alloc, tenantID, self.key, &tags, memBlocksCache, indexQueryCache);
+    defer sids.sids.deinit(arena);
+
+    const line = try self.data.firstMatchingLine(io, arena, sids.sids.items) orelse return null;
+    return .{ .tag = tag, .line = line };
+}
+
 pub fn queryStreamIDs(
     self: *Partition,
     io: Io,

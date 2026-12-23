@@ -12,6 +12,7 @@ import {
 } from "../client/query";
 import Query from "../components/widgets/Query";
 import Logs from "../components/widgets/Logs";
+import Example from "../components/widgets/Example";
 
 export default function Home() {
   const [query, setQuery] = createSignal("");
@@ -75,6 +76,12 @@ export default function Home() {
     }
   }
 
+  function initialContent() {
+    if (elapsedMs() === undefined && !pending() && !error()) {
+      return <Example setQuery={updateQuery} />;
+    }
+  }
+
   onCleanup(() => controller?.abort());
 
   return (
@@ -103,7 +110,13 @@ export default function Home() {
         runQuery={runQuery}
         syntaxErrors={syntaxErrors()}
       />
-      <Logs lines={lines()} pending={pending()} error={error()} elapsedMs={elapsedMs()} />
+      <Logs
+        lines={lines()}
+        pending={pending()}
+        error={error()}
+        elapsedMs={elapsedMs()}
+        empty={initialContent()}
+      />
       <HotkeySheet />
     </main>
   );

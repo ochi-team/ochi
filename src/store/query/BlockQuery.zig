@@ -19,6 +19,9 @@ const Decoder = encoding.Decoder;
 
 const QueryResult = @import("QueryResult.zig");
 const Sink = @import("Sink.zig");
+const Line = @import("../lines.zig").Line;
+const Field = @import("../lines.zig").Field;
+const copyFields = @import("../lines.zig").copyFields;
 const Logger = @import("logging");
 const msgKey = @import("../lines.zig").msgKey;
 const ValuesDecoder = @import("../data/ValuesDecoder.zig");
@@ -170,6 +173,33 @@ pub fn queryBlock(
     var result = try bq.query(&q);
     defer result.deinit(scratch);
     try sink.write(alloc, &result);
+}
+
+pub fn firstLine(
+    table: *const Table,
+    io: Io,
+    alloc: Allocator,
+    timestampsEncoders: *TimestampsEncoderPool,
+    decompressionPool: *DecompressionPool,
+    blockHeader: BlockHeader,
+) !?Line {
+    if (blockHeader.len == 0) return null;
+
+    var bq = try init(io, alloc, table, &blockHeader, decompressionPool, timestampsEncoders);
+    defer bq.deinit();
+
+    var result: QueryResult = .{
+        .hits = try .initEmpty(alloc, blockHeader.len),
+        .len = 1,
+    };
+    defer result.deinit(alloc);
+    result.hits.set(0);
+
+    try bq.writeResult(&result);
+    var fields: std.ArrayList(Field) = .empty;
+    defer fields.deinit(alloc);
+    try result.rowFields(alloc, 0, &fields);
+    return .{ .timestampNs = result.timestamps.items[0], .fields = try copyFields(alloc, fields.items) };
 }
 
 pub fn query(

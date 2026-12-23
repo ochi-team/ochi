@@ -26,6 +26,44 @@ pub const Store = @import("Store.zig");
 
 const testing = std.testing;
 
+test "example reads an indexed line and isolates tenants" {
+    try withIngestionStore(testing.allocator, struct {
+        fn check(alloc: Allocator, store: *Store, day: u64) !void {
+            const io = testing.io;
+            var arena: std.heap.ArenaAllocator = .init(alloc);
+            defer arena.deinit();
+            const request = arena.allocator();
+
+            try testing.expectEqual(null, try store.example(io, request, alloc, 1));
+
+            var fields = [_]Field{.{ .key = "level", .value = "error" }};
+            var tags = [_]Field{.{ .key = "service", .value = "api" }};
+            const encoded = try encodeTags(alloc, &tags);
+            defer alloc.free(encoded);
+            const timestamp = day * std.time.ns_per_day + 1;
+            var lines = [_]Line{
+                .{ .timestampNs = timestamp, .fields = .view(&fields) },
+                .{ .timestampNs = timestamp + 1, .fields = .view(&fields) },
+            };
+            try store.addLines(io, alloc, &lines, &tags, encoded, makeStreamID(1, encoded));
+
+            // insert older data to validate it takes the latest partition
+            var oldLines = [_]Line{
+                .{ .timestampNs = timestamp - std.time.ns_per_day - 1, .fields = .view(&fields) },
+            };
+            try store.addLines(io, alloc, &oldLines, &tags, encoded, makeStreamID(1, encoded));
+
+            try store.flush(io, alloc);
+            const sample = (try store.example(io, request, alloc, 1)).?;
+            try testing.expectEqual(lines[0].timestampNs, sample.line.timestampNs);
+            try testing.expectEqualDeep(lines[0].fields.items, sample.line.fields.items);
+            try testing.expectEqualDeep(sample.tag, tags[0]);
+
+            try testing.expectEqual(null, try store.example(io, request, alloc, 2));
+        }
+    }.check, false);
+}
+
 test "partitionKeyFormat" {
     const io = testing.io;
     const inst = try zeit.instant(io, .{ .source = .{ .time = .{

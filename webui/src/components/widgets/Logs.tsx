@@ -1,4 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Alert } from "@kobalte/core/alert";
 import type { JsonValue, LogEntry } from "@/client/query";
 import LogsSkeleton from "./LogsSkeleton";
@@ -11,6 +12,7 @@ interface LogsProps {
   pending: boolean;
   error: string;
   elapsedMs?: number;
+  empty?: JSX.Element;
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -30,7 +32,7 @@ export default function Logs(props: LogsProps) {
           </Alert>
         </Show>
 
-        <LogResults lines={props.lines} />
+        <LogResults lines={props.lines} empty={props.empty} />
         <footer class="flex h-10 shrink-0 items-center justify-between border-t border-gray-6 px-ds-16 text-11 leading-14 text-gray-11">
           <span role="status">
             Showing {props.lines.length} logs
@@ -42,7 +44,7 @@ export default function Logs(props: LogsProps) {
   );
 }
 
-function LogResults(props: { lines: LogEntry[] }) {
+function LogResults(props: { lines: LogEntry[]; empty?: JSX.Element }) {
   const groups = createMemo(() => groupLogs(props.lines));
   const { point, select } = createNavigatable(() => groups().flatMap((group) => group.lines), {
     scrollMarginTop: (line) => line.header!.getBoundingClientRect().height,
@@ -55,7 +57,7 @@ function LogResults(props: { lines: LogEntry[] }) {
       onPointerMove={point}
       onPointerLeave={() => select(null)}
     >
-      <Show when={props.lines.length} fallback={<p class="p-ds-16">No logs</p>}>
+      <Show when={props.lines.length} fallback={props.empty ?? <p class="p-ds-16">No logs</p>}>
         <table
           aria-label="Log entries"
           class="w-full border-separate border-spacing-0 text-left font-mono leading-20"

@@ -12,4 +12,7 @@
     <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/>
     <path d="M8 4.5v4M8 10.5v1" fill="none" stroke="currentColor" stroke-width="1.5"/>
   </symbol>
+  <symbol id="arrow-right" viewBox="0 0 14 14">
+    <path d="M2 7h9M7 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.3"/>
+  </symbol>
 </svg>

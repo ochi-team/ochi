@@ -13,6 +13,7 @@ const Store = @import("Store.zig").Store;
 const Layout = @import("Layout.zig");
 const ingest = @import("handlers/ingest.zig");
 const query = @import("handlers/query.zig");
+const example = @import("handlers/example.zig");
 const pprof = @import("handlers/pprof.zig");
 const flush = @import("handlers/flush.zig");
 const stream_ids = @import("handlers/stream_ids.zig");
@@ -194,6 +195,7 @@ fn startServer(
     router.post("/ingest/loki/api/v1/push", ingest.ingestLokiJsonHandler, .{});
 
     router.post("/query", query.queryHandler, .{});
+    router.get("/example", example.exampleHandler, .{});
     router.post("/stream_ids", stream_ids.streamIDsHandler, .{});
     router.post("/flush", flush.flushHandler, .{});
 

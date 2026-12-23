@@ -373,8 +373,7 @@ fn readDirUsage(io: Io, alloc: Allocator, root: []const u8) !u64 {
 
 fn writeTableStats(self: *Store, io: Io) !void {
     var partsBuf: [partitionsBufferSize]*Partition = undefined;
-    const partsLen = self.getPartitions(io, 0, std.math.maxInt(u32), &partsBuf);
-    const parts = partsBuf[0..partsLen];
+    const parts = self.getPartitions(io, 0, std.math.maxInt(u32), &partsBuf);
     defer for (parts) |part| part.release(io);
 
     for (parts) |part| {
@@ -514,7 +513,7 @@ pub fn addLines(
     }
 }
 
-fn getPartitions(self: *Store, io: Io, minDay: u32, maxDay: u32, parts: []*Partition) u16 {
+fn getPartitions(self: *Store, io: Io, minDay: u32, maxDay: u32, parts: []*Partition) []*Partition {
     self.partitionsMx.lockUncancelable(io);
     defer self.partitionsMx.unlock(io);
 
@@ -527,8 +526,7 @@ fn getPartitions(self: *Store, io: Io, minDay: u32, maxDay: u32, parts: []*Parti
         parts[i] = part;
     }
 
-    // even 100 years retention won't overflow it
-    return @intCast(slice.len);
+    return parts[0..slice.len];
 }
 
 pub fn queryLines(
@@ -547,8 +545,7 @@ pub fn queryLines(
     const maxDay: u32 = @intCast(query.end / std.time.ns_per_day);
 
     var partsBuf: [partitionsBufferSize]*Partition = undefined;
-    const partsLen = self.getPartitions(io, minDay, maxDay, &partsBuf);
-    const parts = partsBuf[0..partsLen];
+    const parts = self.getPartitions(io, minDay, maxDay, &partsBuf);
     defer for (parts) |part| part.release(io);
 
     for (parts) |part| {
@@ -567,6 +564,26 @@ pub fn queryLines(
     // TODO: we need to make a real pagination, it's a plug not to overload the ui,
     // otherwise it fetches 10k lines and becomes unusable
     keepLatestLines(requestArena, &sink.lines, 2000);
+}
+
+pub const Example = Partition.Example;
+
+pub fn example(self: *Store, io: Io, arena: Allocator, alloc: Allocator, tenantID: u64) !?Example {
+    if (!self.operations.add(io)) return error.Stopped;
+    defer self.operations.done(io);
+
+    var partsBuf: [partitionsBufferSize]*Partition = undefined;
+    const parts = self.getPartitions(io, 0, std.math.maxInt(u32), &partsBuf);
+    defer for (parts) |part| part.release(io);
+
+    // latest first
+    var i = parts.len;
+    while (i > 0) {
+        i -= 1;
+        const ex = try parts[i].example(io, arena, alloc, tenantID, self.indexMemBlocksCache, self.indexQueryCache);
+        if (ex) |e| return e;
+    }
+    return null;
 }
 
 pub fn keepLatestLines(alloc: Allocator, lines: *std.ArrayList(Line), limit: usize) void {
@@ -595,8 +612,7 @@ pub fn queryStreamIDs(
     const maxDay: u32 = @intCast(to / std.time.ns_per_day);
 
     var partsBuf: [partitionsBufferSize]*Partition = undefined;
-    const partsLen = self.getPartitions(io, minDay, maxDay, &partsBuf);
-    const parts = partsBuf[0..partsLen];
+    const parts = self.getPartitions(io, minDay, maxDay, &partsBuf);
     defer for (parts) |part| part.release(io);
 
     var streamIDs: std.AutoArrayHashMapUnmanaged(u128, void) = .empty;
@@ -618,8 +634,7 @@ pub fn flush(self: *Store, io: Io, alloc: Allocator) !void {
     defer self.operations.done(io);
 
     var partsBuf: [partitionsBufferSize]*Partition = undefined;
-    const partsLen = self.getPartitions(io, 0, std.math.maxInt(u32), &partsBuf);
-    const parts = partsBuf[0..partsLen];
+    const parts = self.getPartitions(io, 0, std.math.maxInt(u32), &partsBuf);
     defer for (parts) |part| part.release(io);
 
     for (parts) |part| {

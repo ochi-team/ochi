@@ -1,3 +1,5 @@
+// TODO: this module is a pile of garbage,
+// takes to rewrite a test to smaller test runs against the server
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -67,6 +69,10 @@ const StreamIDsResponse = struct {
 
 const QueryResponse = struct {
     lines: []std.json.Value,
+};
+
+const ExampleResponse = struct {
+    query: ?[]const u8,
 };
 
 const IngestErrorResponse = struct {
@@ -734,6 +740,7 @@ test "serverEndToEndViaHTTP" {
     try ochiClient.waitUntilReady(io, alloc, .fromSeconds(1));
 
     try expectLoqlSyntaxErrors(alloc, &ochiClient);
+    try expectExampleAfterIngestion(alloc, &ochiClient);
 
     // TODO: writing deinits in the testing code is overwhelming,
     // we don't need to clean it eventually and use testing alloc only to pass to the server
@@ -801,6 +808,40 @@ test "serverEndToEndViaHTTP" {
     }
     try expectQueryBySIDs(arenAlloc, &ochiClient, shutdownIngest, sids, shutdownTs);
     try expectStreamIDs(arenAlloc, &ochiClient, shutdownIngest.tenant, sids);
+}
+
+// uses new tenant, the test can be independent
+fn expectExampleAfterIngestion(alloc: Allocator, client: *OchiClient) !void {
+    const tenant = 99999999;
+    try expectExample(alloc, client, tenant, null);
+
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    const request = arena.allocator();
+    const parsed = try std.json.parseFromSlice(IngestCorpus, request,
+        \\{"tenant":99999999,"streams":[{"stream":{"service":"example"},"logs":[{"offsetMin":-5,"message":"example log line","fields":{"id":"example-001"}}]}]}
+    , .{});
+    defer parsed.deinit();
+    const ingest = parsed.value;
+    const nowNs: u64 = @intCast(Io.Timestamp.now(testing.io, .real).nanoseconds);
+    const body = try buildIngestBody(request, ingest, nowNs);
+    try client.ingestLokiJson(request, tenant, body);
+    try client.flush(request, tenant);
+
+    const query = "[-15m,now] {service=example} id=example-001";
+    try expectExample(request, client, tenant, query);
+}
+
+fn expectExample(alloc: Allocator, client: *OchiClient, tenant: u64, query: ?[]const u8) !void {
+    var resp = try client.request(alloc, .GET, "/example", "", tenant, "", null);
+    defer resp.deinit(alloc);
+    try testing.expectEqual(200, resp.statusCode);
+
+    const parsed = try std.json.parseFromSlice(ExampleResponse, alloc, resp.body, .{
+        .ignore_unknown_fields = true,
+    });
+    defer parsed.deinit();
+    try testing.expectEqualDeep(ExampleResponse{ .query = query }, parsed.value);
 }
 
 fn expectStreamIDs(

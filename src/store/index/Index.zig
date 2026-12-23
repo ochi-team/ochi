@@ -112,6 +112,24 @@ pub fn queryAllStreamIDs(
     );
 }
 
+pub fn firstTag(self: *Index, io: Io, arena: Allocator, alloc: Allocator, tenantID: u64, cache: *Cache(*MemBlock)) !?Field {
+    var lookup = try Lookup.init(io, arena, alloc, self.recorder, cache);
+    defer lookup.deinit(io, arena);
+
+    var prefix: [1 + @sizeOf(u64)]u8 = undefined;
+    var enc = Encoder.init(&prefix);
+    enc.writeInt(u8, @intFromEnum(IndexKind.tagToSids));
+    enc.writeInt(u64, tenantID);
+
+    const item = try lookup.findFirstByPrefix(io, arena, &prefix) orelse return null;
+    const copy = try arena.dupe(u8, item);
+
+    var parser: TagRecordsParser = .{};
+    defer parser.deinit(arena);
+    try parser.setup(copy);
+    return parser.tag;
+}
+
 pub fn indexStream(self: *Index, io: Io, alloc: Allocator, sid: SID, tags: []Field, encodedTags: []const u8) !void {
     const z = tracy.Zone.begin(.{
         .src = @src(),
