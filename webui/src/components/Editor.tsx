@@ -728,17 +728,13 @@ function highlightSource(
     state.virtualSelection = null;
   }
   const previous = state.virtualSelection;
-  if (
-    target &&
-    previous &&
-    previous.start === target.start &&
-    previous.end === target.end
-  )
-    return;
+  if (target && previous && previous.start === target.start && previous.end === target.end) return;
 
   if (!target && !previous) return;
 
-  const saved = selection ?? captureSelection(root);
+  let saved = selection;
+  if (!saved && root.ownerDocument.activeElement === root) saved = captureSelection(root);
+
   // clean previous highlight
   if (previous) previous.element.replaceWith(...previous.element.childNodes);
   state.virtualSelection = null;

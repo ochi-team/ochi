@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "paper": {
-      "enabled": false
+      "enabled": true
     }
   }
 }

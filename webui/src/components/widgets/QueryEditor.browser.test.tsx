@@ -26,6 +26,49 @@ function renderBrowserEditor(source: string) {
   return editor;
 }
 
+test.each(["input", "button"])(
+  "QueryEditor releases focus to outside %s",
+  async (target) => {
+    const [query, setQuery] = createSignal("value=42");
+    render(() => (
+      <HotkeysProvider scope="query" appHotkeys={appHotkeys}>
+        <QueryEditor query={query()} setQuery={setQuery} setInputRef={() => {}} />
+        <input aria-label="Other input" />
+        <button type="button">Other button</button>
+        <p>Copyable</p>
+      </HotkeysProvider>
+    ));
+
+    const editor = page.getByRole("textbox", { name: "LOQL query" });
+    await editor.click();
+    await userEvent.keyboard("{Home}{ArrowRight}");
+    await expect
+      .poll(() => editor.element().querySelector("[data-query-selection]")?.textContent)
+      .toBe("value=42");
+
+    switch (target) {
+      case "input":
+        const input = page.getByRole("textbox", { name: "Other input" });
+        await input.click();
+        await expect.element(input).toHaveFocus();
+        await userEvent.keyboard("copied");
+        await expect.element(input).toHaveValue("copied");
+
+        break;
+
+      case "button":
+        const button = page.getByRole("button", { name: "Other button" });
+        await button.click();
+        await expect.element(button).toHaveFocus();
+
+        break;
+    }
+
+    await expect.element(editor).not.toHaveFocus();
+    expect(editor.element().querySelector("[data-query-selection]")).toBeNull();
+  },
+);
+
 test("QueryEditor highlight stays 24px tall without moving the editor or source text", async () => {
   const editor = renderBrowserEditor(" value=42 ");
   await document.fonts.ready;
