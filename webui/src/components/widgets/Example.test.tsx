@@ -12,7 +12,10 @@ afterEach(() => {
 });
 
 test("uses the sample three times, then stays hidden after remount", async () => {
-  vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ query }));
+  vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(JSON.stringify({ query }), { headers: { "Content-Type": "application/json" } }),
+  );
   const setQuery = vi.fn();
   render(() => <Example setQuery={setQuery} />);
 
@@ -31,7 +34,9 @@ test("uses the sample three times, then stays hidden after remount", async () =>
 });
 
 test.each([null, ""])("does not offer an empty example: %s", async (query) => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ query }));
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(JSON.stringify({ query }), { headers: { "Content-Type": "application/json" } }),
+  );
   render(() => <Example setQuery={vi.fn()} />);
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   expect(screen.queryByRole("button", { name: "Use example" })).not.toBeInTheDocument();

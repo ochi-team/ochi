@@ -7,6 +7,8 @@ import { createNavigatable } from "@/modules/navigation";
 
 const SEVERITY_KEYS = ["level", "lvl", "@level", "severity"];
 
+const DISPLAY_FULL_LINE = true;
+
 interface LogsProps {
   lines: LogEntry[];
   pending: boolean;
@@ -167,13 +169,39 @@ function logRow(entry: LogEntry): Line {
   const severityKey = SEVERITY_KEYS.find((key) => !!entry[key]);
   const level = severityKey ? textValue(entry[severityKey]).toUpperCase() : "";
 
+  let payload: string[] = [];
+  if (DISPLAY_FULL_LINE) {
+    payload = displayFullLine(entry, severityKey);
+  } else {
+    payload = displayMsg(entry, severityKey);
+  }
+
+  return { date: day, timestamp, time, level, message: payload.join(" ") };
+}
+
+function displayMsg(entry: LogEntry, severityKey: string | undefined) {
   const payload: string[] = [];
-  if (entry._msg != null) payload.push(textValue(entry._msg));
+
+  if (entry._msg != null) {
+    payload.push(textValue(entry._msg));
+  } else {
+    for (const [key, value] of Object.entries(entry)) {
+      if (key === "_time" || key === "_msg" || key === severityKey) continue;
+      payload.push(`${key}=${textValue(value)}`);
+    }
+  }
+
+  return payload;
+}
+function displayFullLine(entry: LogEntry, severityKey: string | undefined) {
+  const payload: string[] = [];
+
   for (const [key, value] of Object.entries(entry)) {
     if (key === "_time" || key === "_msg" || key === severityKey) continue;
     payload.push(`${key}=${textValue(value)}`);
   }
-  return { date: day, timestamp, time, level, message: payload.join(" ") };
+
+  return payload;
 }
 
 function textValue(value: JsonValue | undefined): string {

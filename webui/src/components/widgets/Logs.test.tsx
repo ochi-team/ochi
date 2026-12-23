@@ -14,7 +14,7 @@ function render(ui: () => JSX.Element) {
   ));
 }
 
-test("logs group UTC dates and show time, severity, message and fields", () => {
+test("logs group UTC dates and show time, severity and message without extra fields", () => {
   render(() => (
     <Logs
       pending={false}
@@ -45,14 +45,7 @@ test("logs group UTC dates and show time, severity, message and fields", () => {
         .map((cell) => cell.textContent),
     ),
   ).toEqual([
-    [
-      "14:07:06.482",
-      "INFO",
-      "request completed status=200",
-      "14:07:05.000",
-      "ERROR",
-      "upstream timeout",
-    ],
+    ["14:07:06.482", "INFO", "request completed", "14:07:05.000", "ERROR", "upstream timeout"],
     ["23:59:59.999", "", "checkpoint saved"],
   ]);
 });
