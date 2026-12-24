@@ -1,13 +1,14 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Alert } from "@kobalte/core/alert";
 import type { JsonValue, LogEntry } from "@/client/query";
 import LogsSkeleton from "./LogsSkeleton";
+import LogAttributes from "./LogAttributes";
 import { createNavigatable } from "@/modules/navigation";
 
 const SEVERITY_KEYS = ["level", "lvl", "@level", "severity"];
 
-const DISPLAY_FULL_LINE = true;
+const DISPLAY_FULL_LINE = false;
 
 interface LogsProps {
   lines: LogEntry[];
@@ -86,34 +87,7 @@ function LogResults(props: { lines: LogEntry[]; empty?: JSX.Element }) {
                     {group.date}
                   </th>
                 </tr>
-                <For each={group.lines}>
-                  {(line) => (
-                    <tr
-                      ref={(row) => {
-                        line.element = row;
-                      }}
-                      data-navigation-index={line.index}
-                      class="aria-selected:bg-gray-2 [&[aria-selected=true]>td:first-child]:border-log-selection-border"
-                    >
-                      <td class="w-[116px] border-l-2 border-transparent py-ds-5 pr-ds-8 pl-ds-12 align-top text-12 whitespace-nowrap text-gray-11">
-                        <time datetime={line.timestamp} title={line.timestamp}>
-                          {line.time}
-                        </time>
-                      </td>
-                      <td
-                        class={[
-                          "w-[68px] py-ds-5 pr-ds-10 align-top text-12 whitespace-nowrap",
-                          severityClass(line.level),
-                        ]}
-                      >
-                        {line.level}
-                      </td>
-                      <td class="py-ds-5 pr-ds-12 align-top text-13 whitespace-pre text-gray-12">
-                        {line.message}
-                      </td>
-                    </tr>
-                  )}
-                </For>
+                <For each={group.lines}>{(line) => <LogLine line={line} />}</For>
               </tbody>
             )}
           </For>
@@ -130,6 +104,7 @@ type Group = {
 
 type GrouppedLine = Line & {
   index: number;
+  entry: LogEntry;
   element: HTMLTableRowElement | null;
   header: HTMLElement | null;
 };
@@ -143,7 +118,7 @@ function groupLogs(lines: LogEntry[]) {
       group = { date: line.date, lines: [] };
       groups.push(group);
     }
-    group.lines.push({ ...line, index, element: null, header: null });
+    group.lines.push({ ...line, index, entry, element: null, header: null });
   }
   return groups;
 }
@@ -224,4 +199,61 @@ function severityClass(severity: string): string {
     default:
       return "text-gray-11";
   }
+}
+
+interface LogLineProps {
+  line: GrouppedLine;
+}
+
+function LogLine(props: LogLineProps) {
+  const [expanded, setExpanded] = createSignal(false);
+  const dataExpaned = () => (expanded() ? "true" : "false");
+
+  return (
+    <>
+      <tr
+        onClick={() => setExpanded((value) => !value)}
+        data-expanded={dataExpaned()}
+        ref={(row) => {
+          props.line.element = row;
+        }}
+        data-navigation-index={props.line.index}
+        class="cursor-pointer aria-selected:bg-gray-2 data-[expanded=true]:bg-gray-2 [&[data-expanded=true]>td:first-child]:border-log-selection-border"
+      >
+        <td class="w-[116px] border-l-2 border-transparent py-ds-5 pr-ds-8 pl-ds-12 align-top text-12 whitespace-nowrap text-gray-11">
+          <time datetime={props.line.timestamp} title={props.line.timestamp}>
+            {props.line.time}
+          </time>
+        </td>
+        <td
+          class={[
+            "w-[68px] py-ds-5 pr-ds-10 align-top text-12 whitespace-nowrap",
+            severityClass(props.line.level),
+          ]}
+        >
+          {props.line.level}
+        </td>
+        <td class="py-ds-5 pr-ds-12 align-top text-13 whitespace-pre text-gray-12">
+          <button
+            type="button"
+            aria-expanded={dataExpaned()}
+            aria-label={`Attributes for log ${props.line.index + 1}`}
+            class="block w-full text-left wrap-anywhere whitespace-pre-wrap"
+          >
+            {props.line.message}
+          </button>
+        </td>
+      </tr>
+      <Show when={expanded()}>
+        <tr>
+          <td
+            colspan={3}
+            class="border-l-2 border-log-selection-border pt-ds-10 pr-ds-16 pb-ds-12 pl-ds-12 sm:pl-[182px]"
+          >
+            <LogAttributes entry={props.line.entry} />
+          </td>
+        </tr>
+      </Show>
+    </>
+  );
 }

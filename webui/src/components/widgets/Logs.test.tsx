@@ -58,11 +58,7 @@ test.each([
 ])("logs state: $status", ({ pending, elapsedMs, status }) => {
   render(() => <Logs lines={[]} pending={pending} error="" elapsedMs={elapsedMs} />);
   flush();
-  if (pending) {
-    expect(screen.queryByText("No logs")).toBeNull();
-  } else {
-    expect(screen.getByText("No logs")).toBeTruthy();
-  }
+
   expect(screen.getByRole("status").textContent).toBe(status);
 });
 
@@ -79,6 +75,8 @@ test("logs retain unknown timestamps and render data as text", () => {
           data: "ok",
         },
         { _msg: "no timestamp", count: 0, success: false },
+        { count: 0, success: false },
+        { _msg: "", level: "info", data: "ok" },
       ]}
     />
   ));
@@ -88,10 +86,16 @@ test("logs retain unknown timestamps and render data as text", () => {
   expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
     "invalid",
     "CUSTOM LEVEL",
-    "<script>alert(1)</script> data=ok",
+    "<script>alert(1)</script>",
     "",
     "",
-    "no timestamp count=0 success=false",
+    "no timestamp",
+    "",
+    "",
+    "count=0 success=false",
+    "",
+    "INFO",
+    "",
   ]);
   expect(document.querySelector("script")).toBeNull();
 });

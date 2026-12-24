@@ -34,7 +34,7 @@ test.each(["j", "k"])(
       </HotkeysProvider>
     ));
     flush();
-    const first = page.getByText("first", { exact: true });
+    const first = page.getByRole("button", { name: "Attributes for log 1", exact: true });
     const second = page.getByText("second", { exact: true });
     const third = page.getByText("third", { exact: true });
 
@@ -69,6 +69,13 @@ test.each(["j", "k"])(
     await first.hover();
     expect(selectedMessages()).toEqual(["first"]);
 
+    await first.click();
+    const firstRow = document.querySelector<HTMLTableRowElement>('[data-navigation-index="0"]')!;
+    await second.hover();
+    expect(selectedMessages()).toEqual(["second"]);
+    expect(firstRow.dataset.expanded).toBe("true");
+
+    await first.click();
     await page.getByRole("status").hover();
     expect(selectedMessages()).toEqual([]);
   },
