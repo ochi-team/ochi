@@ -17,7 +17,12 @@ export default function LogAttributes(props: { entry: LogEntry }) {
               <AttributeAction label={`Include ${key}`} symbol="+" />
               <AttributeAction label={`Exclude ${key}`} symbol="−" />
               <Separator />
-              <AttributeActionIcon label={`Copy ${key} value`} title="Copy value" icon="copy" />
+              <AttributeActionIcon
+                label={`Copy ${key} value`}
+                title="Copy value"
+                icon="copy"
+                onClick={() => navigator.clipboard.writeText(attributeValue(value))}
+              />
             </div>
           </div>
         )}
@@ -26,12 +31,20 @@ export default function LogAttributes(props: { entry: LogEntry }) {
   );
 }
 
-function AttributeActionIcon(props: { label: string; title: string; icon: string }) {
+interface AttributeActionIconProps {
+  label: string;
+  title: string;
+  icon: string;
+  onClick: () => Promise<void>;
+}
+
+function AttributeActionIcon(props: AttributeActionIconProps) {
   return (
     <Button
       variant="icon"
       aria-label={props.label}
       title={props.title}
+      onClick={props.onClick}
       class="h-6 w-7 rounded-4 hover:text-gray-12"
     >
       <svg
