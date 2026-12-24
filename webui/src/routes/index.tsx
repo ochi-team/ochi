@@ -3,7 +3,11 @@ import { Link } from "@kobalte/core/link";
 import { config } from "@/config";
 import { Title } from "@solidjs/meta";
 import { createSignal, onCleanup } from "solid-js";
-import { setQueryExtractingRange, setRangeSubstitutingQuery } from "@/modules/query";
+import {
+  toggleAttributeFilter,
+  setQueryExtractingRange,
+  setRangeSubstitutingQuery,
+} from "@/modules/query";
 import {
   queryLogs,
   QuerySyntaxError,
@@ -116,6 +120,10 @@ export default function Home() {
         error={error()}
         elapsedMs={elapsedMs()}
         empty={initialContent()}
+        query={query()}
+        onFilter={(key, value, exclude) =>
+          updateQuery(toggleAttributeFilter(query(), key, value, exclude))
+        }
       />
       <HotkeySheet />
     </main>

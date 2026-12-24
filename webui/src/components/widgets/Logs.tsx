@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { Alert } from "@kobalte/core/alert";
 import type { JsonValue, LogEntry } from "@/client/query";
 import LogsSkeleton from "./LogsSkeleton";
-import LogAttributes from "./LogAttributes";
+import LogAttributes, { type AttributeFilterHandler } from "./LogAttributes";
 import { createNavigatable } from "@/modules/navigation";
 
 const SEVERITY_KEYS = ["level", "lvl", "@level", "severity"];
@@ -16,6 +16,8 @@ interface LogsProps {
   error: string;
   elapsedMs?: number;
   empty?: JSX.Element;
+  query?: string;
+  onFilter?: AttributeFilterHandler;
 }
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", {
@@ -35,7 +37,12 @@ export default function Logs(props: LogsProps) {
           </Alert>
         </Show>
 
-        <LogResults lines={props.lines} empty={props.empty} />
+        <LogResults
+          lines={props.lines}
+          empty={props.empty}
+          query={props.query}
+          onFilter={props.onFilter}
+        />
         <footer class="flex h-10 shrink-0 items-center justify-between border-t border-gray-6 px-ds-16 text-11 leading-14 text-gray-11">
           <span role="status">
             Showing {props.lines.length} logs
@@ -47,7 +54,13 @@ export default function Logs(props: LogsProps) {
   );
 }
 
-function LogResults(props: { lines: LogEntry[]; empty?: JSX.Element }) {
+interface LogResultsProps {
+  lines: LogEntry[];
+  empty?: JSX.Element;
+  query?: string;
+  onFilter?: AttributeFilterHandler;
+}
+function LogResults(props: LogResultsProps) {
   const groups = createMemo(() => groupLogs(props.lines));
   const { point, select } = createNavigatable(() => groups().flatMap((group) => group.lines), {
     scrollMarginTop: (line) => line.header!.getBoundingClientRect().height,
@@ -87,7 +100,9 @@ function LogResults(props: { lines: LogEntry[]; empty?: JSX.Element }) {
                     {group.date}
                   </th>
                 </tr>
-                <For each={group.lines}>{(line) => <LogLine line={line} />}</For>
+                <For each={group.lines}>
+                  {(line) => <LogLine line={line} query={props.query} onFilter={props.onFilter} />}
+                </For>
               </tbody>
             )}
           </For>
@@ -203,6 +218,8 @@ function severityClass(severity: string): string {
 
 interface LogLineProps {
   line: GrouppedLine;
+  query?: string;
+  onFilter?: AttributeFilterHandler;
 }
 
 function LogLine(props: LogLineProps) {
@@ -250,7 +267,7 @@ function LogLine(props: LogLineProps) {
             colspan={3}
             class="border-l-2 border-log-selection-border pt-ds-10 pr-ds-16 pb-ds-12 pl-ds-12 sm:pl-[182px]"
           >
-            <LogAttributes entry={props.line.entry} />
+            <LogAttributes entry={props.line.entry} query={props.query} onFilter={props.onFilter} />
           </td>
         </tr>
       </Show>

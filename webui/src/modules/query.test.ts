@@ -1,6 +1,25 @@
 import { expect, test } from "vitest";
 
-import { setQueryExtractingRange, setRangeSubstitutingQuery } from "./query";
+import { appendAttributeFilter, setQueryExtractingRange, setRangeSubstitutingQuery } from "./query";
+
+test.each([
+  ["service_2-name", "service_2-name"],
+  ["//source", '"//source"'],
+  ["@level", '"@level"'],
+  ["service.name", '"service.name"'],
+  ["Service", '"Service"'],
+  ["and", '"and"'],
+  ["or", '"or"'],
+  ["", '""'],
+  ['a"b\\c', '"a\\"b\\\\c"'],
+])("appendAttributeFilter quotes key %s", (key, literal) => {
+  expect(appendAttributeFilter("[-5m, now]", key, "api", false)).toBe(
+    `[-5m, now] ${literal}="api"`,
+  );
+  expect(appendAttributeFilter("[-5m, now]", key, "api", true)).toBe(
+    `[-5m, now] ${literal}!="api"`,
+  );
+});
 
 test.each([
   ["[-5m, now] {}", "-5m"],
