@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@keyframes copy-feedback {
+  50% {
+    transform: scale(0.8);
+  }
+}
+
 @keyframes hotkey-highlight {
   0%,
   100% {

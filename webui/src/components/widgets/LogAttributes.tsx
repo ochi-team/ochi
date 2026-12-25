@@ -1,4 +1,6 @@
-import { createMemo, For } from "solid-js";
+import { createMemo, createSignal, For, onCleanup } from "solid-js";
+import { useHotkey, useHotkeyLabel } from "@/modules/hotkeys";
+import { appHotkeys } from "@/modules/keymap";
 import { matchingAttributeFilters } from "@/modules/query";
 import { parseQuerySyntax } from "@/modules/querySyntax";
 import type { JsonValue, LogEntry } from "@/client/query";
@@ -54,8 +56,6 @@ export default function LogAttributes(props: {
                 <Separator />
                 <AttributeActionIcon
                   label={`Copy ${key} value`}
-                  title="Copy value"
-                  icon="copy"
                   onClick={() => navigator.clipboard.writeText(attributeValue(value))}
                 />
               </div>
@@ -69,19 +69,44 @@ export default function LogAttributes(props: {
 
 interface AttributeActionIconProps {
   label: string;
-  title: string;
-  icon: string;
   onClick: () => Promise<void>;
 }
 
 function AttributeActionIcon(props: AttributeActionIconProps) {
+  let button!: HTMLButtonElement;
+  const [copied, setCopied] = createSignal(false);
+  let timeout: ReturnType<typeof setTimeout>;
+  onCleanup(() => clearTimeout(timeout));
+
+  useHotkey(appHotkeys.copy, copy, {
+    get target() {
+      return button.parentElement!.parentElement!;
+    },
+  });
+  async function copy() {
+    clearTimeout(timeout);
+    try {
+      await props.onClick();
+      setCopied(true);
+    } catch (err) {
+      console.error("failed to copy attribute:", err);
+    }
+    timeout = setTimeout(() => setCopied(false), 1200);
+  }
+
+  const copyLabel = useHotkeyLabel(appHotkeys.copy);
+
   return (
     <Button
+      ref={button}
       variant="icon"
       aria-label={props.label}
-      title={props.title}
-      onClick={props.onClick}
-      class="h-6 w-7 rounded-4 hover:text-gray-12"
+      title={`Copy value (${copyLabel()})`}
+      onClick={copy}
+      class={[
+        "h-6 w-7 rounded-4 hover:text-gray-12",
+        { "motion-safe:animate-[copy-feedback_200ms_ease-out]": copied() },
+      ]}
     >
       <svg
         aria-hidden="true"
@@ -91,7 +116,7 @@ function AttributeActionIcon(props: AttributeActionIconProps) {
         fill="none"
         stroke="currentColor"
       >
-        <use href={`/icons.svg#${props.icon}`} />
+        <use href={`/icons.svg#${copied() ? "check" : "copy"}`} />
       </svg>
     </Button>
   );

@@ -21,6 +21,7 @@ export const appHotkeys = defineAppHotkeys({
   up: { hotkey: "K", meta: { name: "Up", scope: "Navigation", group: "Up / Down" } },
   down: { hotkey: "J", meta: { name: "Down", scope: "Navigation", group: "Up / Down" } },
   select: { hotkey: "Enter", meta: { name: "Select item", scope: "Navigation" } },
+  copy: { hotkey: "Y", meta: { name: "Copy value", scope: "Navigation" } },
   close: { hotkey: "Escape", meta: { name: "Close", scope: "Navigation" } },
 
   hotkeysOpen: { hotkey: "?", meta: { name: "Keyboard shortcuts", scope: "" } },
