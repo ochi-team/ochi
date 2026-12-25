@@ -35,44 +35,44 @@ test.each(["j", "k"])(
     ));
     flush();
     const first = page.getByRole("button", { name: "Attributes for log 1", exact: true });
-    const second = page.getByText("second", { exact: true });
-    const third = page.getByText("third", { exact: true });
+    const second = page.getByRole("button", { name: "Attributes for log 2", exact: true });
+    const third = page.getByRole("button", { name: "Attributes for log 3", exact: true });
 
     expect(selectedMessages()).toEqual([]);
     await userEvent.keyboard(firstKey);
-    expect(selectedMessages()).toEqual(["first"]);
+    expect(selectedMessages()).toEqual(["_msg=first"]);
 
     await first.hover();
-    expect(selectedMessages()).toEqual(["first"]);
+    expect(selectedMessages()).toEqual(["_msg=first"]);
 
     await userEvent.keyboard("j");
-    expect(selectedMessages()).toEqual(["second"]);
+    expect(selectedMessages()).toEqual(["_msg=second"]);
 
     await first.hover({ position: { x: 2, y: 2 } });
-    expect(selectedMessages()).toEqual(["first"]);
+    expect(selectedMessages()).toEqual(["_msg=first"]);
 
     await userEvent.keyboard("j");
-    expect(selectedMessages()).toEqual(["second"]);
+    expect(selectedMessages()).toEqual(["_msg=second"]);
 
     await userEvent.keyboard("jj");
-    expect(selectedMessages()).toEqual(["third"]);
+    expect(selectedMessages()).toEqual(["_msg=third"]);
     await userEvent.keyboard("kkk");
-    expect(selectedMessages()).toEqual(["first"]);
+    expect(selectedMessages()).toEqual(["_msg=first"]);
 
     await third.hover();
-    expect(selectedMessages()).toEqual(["third"]);
+    expect(selectedMessages()).toEqual(["_msg=third"]);
 
     await userEvent.keyboard("k");
-    expect(selectedMessages()).toEqual(["second"]);
+    expect(selectedMessages()).toEqual(["_msg=second"]);
 
     await second.hover();
     await first.hover();
-    expect(selectedMessages()).toEqual(["first"]);
+    expect(selectedMessages()).toEqual(["_msg=first"]);
 
     await first.click();
     const firstRow = document.querySelector<HTMLTableRowElement>('[data-navigation-index="0"]')!;
     await second.hover();
-    expect(selectedMessages()).toEqual(["second"]);
+    expect(selectedMessages()).toEqual(["_msg=second"]);
     expect(firstRow.dataset.expanded).toBe("true");
 
     await first.click();
@@ -92,13 +92,13 @@ test("logs reset selection on new results and ignore empty or pending results", 
   flush();
 
   await userEvent.keyboard("jj");
-  expect(selectedMessages()).toEqual(["second"]);
+  expect(selectedMessages()).toEqual(["_msg=second"]);
 
   setResults([{ _msg: "replacement" }]);
   flush();
   expect(selectedMessages()).toEqual([]);
   await userEvent.keyboard("k");
-  expect(selectedMessages()).toEqual(["replacement"]);
+  expect(selectedMessages()).toEqual(["_msg=replacement"]);
 
   setPending(true);
   flush();
@@ -114,5 +114,5 @@ test("logs reset selection on new results and ignore empty or pending results", 
   setResults(lines);
   flush();
   await userEvent.keyboard("j");
-  expect(selectedMessages()).toEqual(["first"]);
+  expect(selectedMessages()).toEqual(["_msg=first"]);
 });

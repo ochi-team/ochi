@@ -20,22 +20,8 @@ test.each([
   ));
   flush();
 
-  // before copy
-  await expect
-    .element(
-      page.getByRole("button", { name: "Copy message value" }).element().querySelector("use")!,
-    )
-    .toHaveAttribute("href", "/icons.svg#copy");
-
   await page.getByRole("button", { name: "Copy message value" }).click();
   expect(writeText.mock.calls).toEqual([[expected]]);
-
-  // after copy
-  await expect
-    .element(
-      page.getByRole("button", { name: "Copy message value" }).element().querySelector("use")!,
-    )
-    .toHaveAttribute("href", "/icons.svg#check");
 });
 
 test("copies the hovered or focused attribute with Enter or the copy hotkey", async () => {
@@ -53,7 +39,13 @@ test("copies the hovered or focused attribute with Enter or the copy hotkey", as
   expect(writeText.mock.calls).toEqual([["another log"]]);
   writeText.mockClear();
 
-  await page.getByRole("button", { name: "Copy message value" }).click();
+  const copyButton = page.getByRole("button", { name: "Copy message value" });
+  const copyIcon = copyButton.element().querySelector("use")!;
+  await expect.element(copyIcon).toHaveAttribute("href", "/icons.svg#copy");
+
+  await copyButton.click();
+  await expect.element(copyIcon).toHaveAttribute("href", "/icons.svg#check");
+
   await userEvent.keyboard("{Enter}");
   expect(writeText.mock.calls).toEqual([["hello"], ["hello"]]);
 
@@ -77,6 +69,38 @@ test("copies the hovered or focused attribute with Enter or the copy hotkey", as
   await page.getByRole("button", { name: "Include other", exact: true }).click();
   await userEvent.keyboard("y");
   expect(writeText.mock.calls.at(-1)).toEqual(["untouched"]);
+});
+
+test("filters the hovered or focused attribute with F and D", async () => {
+  const onFilter = vi.fn();
+  render(() => (
+    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
+      <LogAttributes entry={{ message: "hello", count: 0 }} onFilter={onFilter} />
+      <LogAttributes entry={{ second: false }} onFilter={onFilter} />
+      <input aria-label="Query" />
+    </HotkeysProvider>
+  ));
+  flush();
+
+  // no attr selected
+  await userEvent.keyboard("fd");
+  expect(onFilter.mock.calls).toEqual([]);
+
+  await page.getByText("hello", { exact: true }).hover();
+  await userEvent.keyboard("fd");
+  expect(onFilter.mock.calls).toEqual([
+    ["message", "hello", false],
+    ["message", "hello", true],
+  ]);
+  onFilter.mockClear();
+
+  await page.getByText("false", { exact: true }).hover();
+  await userEvent.keyboard("df");
+  expect(onFilter.mock.calls).toEqual([
+    ["second", false, true],
+    ["second", false, false],
+  ]);
+  onFilter.mockClear();
 });
 
 function attributeRow(key: string) {

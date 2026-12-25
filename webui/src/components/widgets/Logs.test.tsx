@@ -14,7 +14,7 @@ function render(ui: () => JSX.Element) {
   ));
 }
 
-test("logs group UTC dates and show time, severity and message without extra fields", () => {
+test("logs group UTC dates and show time, severity and full payload", () => {
   render(() => (
     <Logs
       pending={false}
@@ -45,8 +45,15 @@ test("logs group UTC dates and show time, severity and message without extra fie
         .map((cell) => cell.textContent),
     ),
   ).toEqual([
-    ["14:07:06.482", "INFO", "request completed", "14:07:05.000", "ERROR", "upstream timeout"],
-    ["23:59:59.999", "", "checkpoint saved"],
+    [
+      "14:07:06.482",
+      "INFO",
+      "_msg=request completed status=200",
+      "14:07:05.000",
+      "ERROR",
+      "_msg=upstream timeout",
+    ],
+    ["23:59:59.999", "", "_msg=checkpoint saved"],
   ]);
 });
 
@@ -86,16 +93,16 @@ test("logs retain unknown timestamps and render data as text", () => {
   expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
     "invalid",
     "CUSTOM LEVEL",
-    "<script>alert(1)</script>",
+    "_msg=<script>alert(1)</script> data=ok",
     "",
     "",
-    "no timestamp",
+    "_msg=no timestamp count=0 success=false",
     "",
     "",
     "count=0 success=false",
     "",
     "INFO",
-    "",
+    "_msg= data=ok",
   ]);
   expect(document.querySelector("script")).toBeNull();
 });

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onCleanup } from "solid-js";
 import { useHotkey, useHotkeyLabel } from "@/modules/hotkeys";
-import { appHotkeys } from "@/modules/keymap";
+import { appHotkeys, KeymapKey } from "@/modules/keymap";
 import { matchingAttributeFilters } from "@/modules/query";
 import { parseQuerySyntax } from "@/modules/querySyntax";
 import type { JsonValue, LogEntry } from "@/client/query";
@@ -49,6 +49,23 @@ export default function LogAttributes(props: {
     { conflictBehavior: "allow" },
   );
 
+  function filterSelected(exclude: boolean) {
+    const key = selectedKey();
+    if (key === null) return;
+
+    if (!Object.hasOwn(props.entry, key)) {
+      console.error(`attribute entry doesn't contain key=${key}, failed to filter`, key);
+      return;
+    }
+
+    props.onFilter?.(key, props.entry[key]!, exclude);
+  }
+
+  useHotkey(appHotkeys.attributeInclude, () => filterSelected(false), {
+    conflictBehavior: "allow",
+  });
+  useHotkey(appHotkeys.attributeExclude, () => filterSelected(true), { conflictBehavior: "allow" });
+
   return (
     <dl
       aria-label="Log attributes"
@@ -91,6 +108,7 @@ export default function LogAttributes(props: {
               <div class="flex shrink-0 items-center gap-ds-2 text-gray-11">
                 <AttributeAction
                   label={`Include ${key}`}
+                  hotkey={appHotkeys.attributeInclude}
                   symbol="+"
                   active={included()}
                   activeClass="aria-pressed:bg-attribute-include-bg! aria-pressed:text-attribute-include-text! aria-pressed:shadow-[inset_0_0_0_1px_var(--color-attribute-include-text)]"
@@ -98,6 +116,7 @@ export default function LogAttributes(props: {
                 />
                 <AttributeAction
                   label={`Exclude ${key}`}
+                  hotkey={appHotkeys.attributeExclude}
                   symbol="−"
                   active={excluded()}
                   activeClass="aria-pressed:bg-attribute-exclude-bg! aria-pressed:text-attribute-exclude-text! aria-pressed:shadow-[inset_0_0_0_1px_var(--color-attribute-exclude-text)]"
@@ -159,16 +178,19 @@ function attributeValue(value: JsonValue) {
 
 function AttributeAction(props: {
   label: string;
+  hotkey: KeymapKey;
   symbol: string;
   active: boolean;
   activeClass: string;
   onClick: () => void;
 }) {
+  const hotkeyLabel = useHotkeyLabel(props.hotkey);
+
   return (
     <Button
       variant="icon"
       aria-label={props.label}
-      title={props.label}
+      title={`${props.label} (${hotkeyLabel()})`}
       aria-pressed={String(props.active) as "true" | "false"}
       onClick={props.onClick}
       class={[

@@ -8,7 +8,7 @@ import { createNavigatable } from "@/modules/navigation";
 
 const SEVERITY_KEYS = ["level", "lvl", "@level", "severity"];
 
-const DISPLAY_FULL_LINE = false;
+const DISPLAY_FULL_LINE = true;
 
 interface LogsProps {
   lines: LogEntry[];
@@ -161,7 +161,8 @@ function logRow(entry: LogEntry): Line {
 
   let payload: string[] = [];
   if (DISPLAY_FULL_LINE) {
-    payload = displayFullLine(entry, severityKey);
+    if (Object.hasOwn(entry, "_msg")) payload.push(`_msg=${textValue(entry["_msg"])}`);
+    payload = displayFullLine(payload, entry, severityKey);
   } else {
     payload = displayMsg(entry, severityKey);
   }
@@ -183,9 +184,7 @@ function displayMsg(entry: LogEntry, severityKey: string | undefined) {
 
   return payload;
 }
-function displayFullLine(entry: LogEntry, severityKey: string | undefined) {
-  const payload: string[] = [];
-
+function displayFullLine(payload: string[], entry: LogEntry, severityKey: string | undefined) {
   for (const [key, value] of Object.entries(entry)) {
     if (key === "_time" || key === "_msg" || key === severityKey) continue;
     payload.push(`${key}=${textValue(value)}`);

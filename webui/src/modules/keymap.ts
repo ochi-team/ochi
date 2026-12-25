@@ -24,6 +24,11 @@ export const appHotkeys = defineAppHotkeys({
   copy: { hotkey: "Y", meta: { name: "Copy value", scope: "Navigation" } },
   close: { hotkey: "Escape", meta: { name: "Close", scope: "Navigation" } },
 
+  attributeInclude: { hotkey: "F", meta: { name: "Include attribute", scope: "Attributes" } },
+  attributeExclude: { hotkey: "D", meta: { name: "Exclude attribute", scope: "Attributes" } },
+
   hotkeysOpen: { hotkey: "?", meta: { name: "Keyboard shortcuts", scope: "" } },
   hotkeysToggle: { hotkey: "Mod+.", meta: { name: "Toggle shortcut button", scope: "" } },
 });
+
+export type KeymapKey = (typeof appHotkeys)[keyof typeof appHotkeys]
