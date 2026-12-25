@@ -15,8 +15,52 @@ export default function LogAttributes(props: {
   onFilter?: AttributeFilterHandler;
 }) {
   const syntax = createMemo(() => parseQuerySyntax(props.query ?? ""));
+  const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
+  const [copiedKey, setCopiedKey] = createSignal<string | null>(null);
+
+  let timeout: ReturnType<typeof setTimeout>;
+  onCleanup(() => clearTimeout(timeout));
+
+  async function copy(key: string, value: JsonValue) {
+    clearTimeout(timeout);
+    try {
+      await navigator.clipboard.writeText(attributeValue(value));
+      setCopiedKey(key);
+    } catch (err) {
+      console.error("failed to copy attribute:", err);
+    }
+    timeout = setTimeout(() => setCopiedKey(null), 1200);
+  }
+
+  useHotkey(
+    appHotkeys.copy,
+    () => {
+      const key = selectedKey();
+      if (key === null) return;
+
+      if (!Object.hasOwn(props.entry, key)) {
+        console.error(`attribute entry doesn't contain key=${key}, failed to copy`, key);
+        return;
+      }
+
+      void copy(key, props.entry[key]!);
+    },
+    // each expanded log registers copy
+    { conflictBehavior: "allow" },
+  );
+
   return (
-    <dl aria-label="Log attributes" class="min-w-[360px] font-mono text-12 leading-16">
+    <dl
+      aria-label="Log attributes"
+      // clean on leaving the list
+      onPointerLeave={() => setSelectedKey(null)}
+      onFocusOut={(event) => {
+        // if the list (currentTarget) contains relatedTarget, then it still moves inside the list,
+        // delegate the event handling to the item's onFocusIn
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSelectedKey(null);
+      }}
+      class="min-w-[360px] font-mono text-12 leading-16"
+    >
       <For each={Object.entries(props.entry)}>
         {([key, value]) => {
           const included = createMemo(
@@ -26,7 +70,13 @@ export default function LogAttributes(props: {
             () => matchingAttributeFilters(syntax(), key, value, true).length > 0,
           );
           return (
-            <div class="flex min-h-[30px] items-center gap-ds-12 border-b border-gray-2 py-ds-3 last:border-b-0">
+            <div
+              data-selected={String(selectedKey() === key)}
+              // change the key on entering the attribute
+              onPointerEnter={() => setSelectedKey(key)}
+              onFocusIn={() => setSelectedKey(key)}
+              class="flex min-h-[30px] items-center gap-ds-12 border-b border-l-2 border-b-gray-2 border-l-transparent py-ds-3 pl-ds-3 last:border-b-0 data-[selected=true]:border-l-gray-11 data-[selected=true]:bg-gray-2"
+            >
               <dt class="w-[120px] shrink-0 wrap-anywhere text-gray-12 sm:w-[180px]">{key}</dt>
               <dd class="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap text-gray-12">
                 <span
@@ -56,7 +106,8 @@ export default function LogAttributes(props: {
                 <Separator />
                 <AttributeActionIcon
                   label={`Copy ${key} value`}
-                  onClick={() => navigator.clipboard.writeText(attributeValue(value))}
+                  copied={copiedKey() === key}
+                  onClick={() => copy(key, value)}
                 />
               </div>
             </div>
@@ -69,43 +120,22 @@ export default function LogAttributes(props: {
 
 interface AttributeActionIconProps {
   label: string;
+  copied: boolean;
   onClick: () => Promise<void>;
 }
 
 function AttributeActionIcon(props: AttributeActionIconProps) {
-  let button!: HTMLButtonElement;
-  const [copied, setCopied] = createSignal(false);
-  let timeout: ReturnType<typeof setTimeout>;
-  onCleanup(() => clearTimeout(timeout));
-
-  useHotkey(appHotkeys.copy, copy, {
-    get target() {
-      return button.parentElement!.parentElement!;
-    },
-  });
-  async function copy() {
-    clearTimeout(timeout);
-    try {
-      await props.onClick();
-      setCopied(true);
-    } catch (err) {
-      console.error("failed to copy attribute:", err);
-    }
-    timeout = setTimeout(() => setCopied(false), 1200);
-  }
-
   const copyLabel = useHotkeyLabel(appHotkeys.copy);
 
   return (
     <Button
-      ref={button}
       variant="icon"
       aria-label={props.label}
       title={`Copy value (${copyLabel()})`}
-      onClick={copy}
+      onClick={props.onClick}
       class={[
         "h-6 w-7 rounded-4 hover:text-gray-12",
-        { "motion-safe:animate-[copy-feedback_200ms_ease-out]": copied() },
+        { "motion-safe:animate-[copy-feedback_200ms_ease-out]": props.copied },
       ]}
     >
       <svg
@@ -116,7 +146,7 @@ function AttributeActionIcon(props: AttributeActionIconProps) {
         fill="none"
         stroke="currentColor"
       >
-        <use href={`/icons.svg#${copied() ? "check" : "copy"}`} />
+        <use href={`/icons.svg#${props.copied ? "check" : "copy"}`} />
       </svg>
     </Button>
   );

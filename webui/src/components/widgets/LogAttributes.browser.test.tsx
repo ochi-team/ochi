@@ -20,22 +20,38 @@ test.each([
   ));
   flush();
 
+  // before copy
+  await expect
+    .element(
+      page.getByRole("button", { name: "Copy message value" }).element().querySelector("use")!,
+    )
+    .toHaveAttribute("href", "/icons.svg#copy");
+
   await page.getByRole("button", { name: "Copy message value" }).click();
   expect(writeText.mock.calls).toEqual([[expected]]);
 
+  // after copy
   await expect
-    .element(page.getByRole("status", { name: "Copy message value status" }))
-    .toHaveTextContent("Copied");
+    .element(
+      page.getByRole("button", { name: "Copy message value" }).element().querySelector("use")!,
+    )
+    .toHaveAttribute("href", "/icons.svg#check");
 });
 
-test("copies the focused attribute with Enter or the copy hotkey", async () => {
+test("copies the hovered or focused attribute with Enter or the copy hotkey", async () => {
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   render(() => (
     <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
       <LogAttributes entry={{ message: "hello", other: "untouched" }} />
+      <LogAttributes entry={{ second: "another log" }} />
     </HotkeysProvider>
   ));
   flush();
+
+  await page.getByText("another log", { exact: true }).hover();
+  await userEvent.keyboard("y");
+  expect(writeText.mock.calls).toEqual([["another log"]]);
+  writeText.mockClear();
 
   await page.getByRole("button", { name: "Copy message value" }).click();
   await userEvent.keyboard("{Enter}");
@@ -44,7 +60,25 @@ test("copies the focused attribute with Enter or the copy hotkey", async () => {
   await userEvent.keyboard("y");
   expect(writeText.mock.calls).toEqual([["hello"], ["hello"], ["hello"]]);
 
-  await page.getByRole("button", { name: "Include other", exact: true }).click();
+  const otherRow = attributeRow("other");
+  const messageRow = attributeRow("message");
+
+  await page.getByText("untouched", { exact: true }).hover();
+  await expect.element(otherRow).toHaveAttribute("data-selected", "true");
+  await expect.element(messageRow).toHaveAttribute("data-selected", "false");
+
   await userEvent.keyboard("y");
   expect(writeText.mock.calls).toEqual([["hello"], ["hello"], ["hello"], ["untouched"]]);
+
+  await page.getByText("hello", { exact: true }).hover();
+  await userEvent.keyboard("y");
+  expect(writeText.mock.calls).toEqual([["hello"], ["hello"], ["hello"], ["untouched"], ["hello"]]);
+
+  await page.getByRole("button", { name: "Include other", exact: true }).click();
+  await userEvent.keyboard("y");
+  expect(writeText.mock.calls.at(-1)).toEqual(["untouched"]);
 });
+
+function attributeRow(key: string) {
+  return page.getByText(key, { exact: true }).element().closest<HTMLElement>("[data-selected]")!;
+}
