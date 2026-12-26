@@ -625,7 +625,7 @@ fn requestTableTimer(self: *IndexRecorder, table: *Table) void {
     self.timerLoop.notify();
 }
 
-fn deadlineWakeHandler(ctx: *anyopaque, loop: *xev.Loop) void {
+pub fn deadlineWakeHandler(ctx: *anyopaque, loop: *xev.Loop) void {
     const self: *IndexRecorder = @ptrCast(@alignCast(ctx));
     if (self.jobs.isClosed(self.taskCtx.io)) return;
 
@@ -737,7 +737,7 @@ fn runDiskTablesMerger(self: *IndexRecorder, io: Io, alloc: Allocator) void {
     };
 }
 
-fn memBlockFlusherTick(ctx: *anyopaque) void {
+pub fn memBlockFlusherTick(ctx: *anyopaque) void {
     const z = tracy.Zone.begin(.{
         .src = @src(),
         .name = "IndexRecorder.memBlockFlusherTick",
@@ -759,7 +759,7 @@ fn memBlockFlusherTick(ctx: *anyopaque) void {
     self.flushBlocksDestination.clearRetainingCapacity();
 }
 
-fn cacheInvalidationTick(ctx: *anyopaque) void {
+pub fn cacheInvalidationTick(ctx: *anyopaque) void {
     const tickCtx: *TaskCtx = @ptrCast(@alignCast(ctx));
     const self = tickCtx.recorder;
 

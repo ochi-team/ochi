@@ -503,7 +503,7 @@ fn releaseTimerReferences(self: *DataRecorder, io: Io) void {
     }
 }
 
-fn deadlineWakeHandler(ctx: *anyopaque, loop: *xev.Loop) void {
+pub fn deadlineWakeHandler(ctx: *anyopaque, loop: *xev.Loop) void {
     const self: *DataRecorder = @ptrCast(@alignCast(ctx));
     if (self.jobs.isClosed(self.taskCtx.io)) return;
 
