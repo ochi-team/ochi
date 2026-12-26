@@ -62,6 +62,9 @@ interface LogResultsProps {
 }
 function LogResults(props: LogResultsProps) {
   const groups = createMemo(() => groupLogs(props.lines));
+  // the entire logs screen shares the selected attribute,
+  // so the performed actions could have been applied to a single attribute on the screen
+  const [selectedAttribute, setSelectedAttribute] = createSignal<SelectedAttribute | null>(null);
   const { point, select } = createNavigatable(() => groups().flatMap((group) => group.lines), {
     scrollMarginTop: (line) => line.header!.getBoundingClientRect().height,
   });
@@ -101,7 +104,15 @@ function LogResults(props: LogResultsProps) {
                   </th>
                 </tr>
                 <For each={group.lines}>
-                  {(line) => <LogLine line={line} query={props.query} onFilter={props.onFilter} />}
+                  {(line) => (
+                    <LogLine
+                      line={line}
+                      query={props.query}
+                      onFilter={props.onFilter}
+                      selectedAttribute={selectedAttribute()}
+                      onSelectAttribute={setSelectedAttribute}
+                    />
+                  )}
                 </For>
               </tbody>
             )}
@@ -215,15 +226,34 @@ function severityClass(severity: string): string {
   }
 }
 
+type SelectedAttribute = {
+  key: string;
+  line: GrouppedLine;
+};
+
 interface LogLineProps {
   line: GrouppedLine;
   query?: string;
   onFilter?: AttributeFilterHandler;
+  selectedAttribute: SelectedAttribute | null;
+  onSelectAttribute: (selection: SelectedAttribute | null) => void;
 }
 
 function LogLine(props: LogLineProps) {
   const [expanded, setExpanded] = createSignal(false);
   const dataExpaned = () => (expanded() ? "true" : "false");
+
+  const selectedKey = createMemo(() => {
+    if (props.selectedAttribute?.line === props.line) return props.selectedAttribute.key;
+    return null;
+  });
+  function selectAttribute(key: string | null) {
+    if (key !== null) {
+      props.onSelectAttribute({ line: props.line, key });
+    } else {
+      props.onSelectAttribute(null);
+    }
+  }
 
   return (
     <>
@@ -266,7 +296,13 @@ function LogLine(props: LogLineProps) {
             colspan={3}
             class="border-l-2 border-log-selection-border pt-ds-10 pr-ds-16 pb-ds-12 pl-ds-12 sm:pl-[182px]"
           >
-            <LogAttributes entry={props.line.entry} query={props.query} onFilter={props.onFilter} />
+            <LogAttributes
+              entry={props.line.entry}
+              query={props.query}
+              onFilter={props.onFilter}
+              selectedKey={selectedKey()}
+              onSelect={selectAttribute}
+            />
           </td>
         </tr>
       </Show>

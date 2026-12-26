@@ -13,13 +13,16 @@ export default function LogAttributes(props: {
   entry: LogEntry;
   query?: string;
   onFilter?: AttributeFilterHandler;
+  selectedKey: string | null;
+  onSelect: (key: string | null) => void;
 }) {
-  const syntax = createMemo(() => parseQuerySyntax(props.query ?? ""));
-  const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
   const [copiedKey, setCopiedKey] = createSignal<string | null>(null);
-
+  const syntax = createMemo(() => parseQuerySyntax(props.query ?? ""));
   let timeout: ReturnType<typeof setTimeout>;
-  onCleanup(() => clearTimeout(timeout));
+  onCleanup(() => {
+    clearTimeout(timeout);
+    if (props.selectedKey !== null) props.onSelect(null);
+  });
 
   async function copy(key: string, value: JsonValue) {
     clearTimeout(timeout);
@@ -35,7 +38,7 @@ export default function LogAttributes(props: {
   useHotkey(
     appHotkeys.copy,
     () => {
-      const key = selectedKey();
+      const key = props.selectedKey;
       if (key === null) return;
 
       if (!Object.hasOwn(props.entry, key)) {
@@ -50,7 +53,7 @@ export default function LogAttributes(props: {
   );
 
   function filterSelected(exclude: boolean) {
-    const key = selectedKey();
+    const key = props.selectedKey;
     if (key === null) return;
 
     if (!Object.hasOwn(props.entry, key)) {
@@ -70,11 +73,13 @@ export default function LogAttributes(props: {
     <dl
       aria-label="Log attributes"
       // clean on leaving the list
-      onPointerLeave={() => setSelectedKey(null)}
+      onPointerLeave={() => props.onSelect(null)}
       onFocusOut={(event) => {
         // if the list (currentTarget) contains relatedTarget, then it still moves inside the list,
         // delegate the event handling to the item's onFocusIn
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSelectedKey(null);
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          props.onSelect(null);
+        }
       }}
       class="min-w-[360px] font-mono text-12 leading-16"
     >
@@ -88,10 +93,10 @@ export default function LogAttributes(props: {
           );
           return (
             <div
-              data-selected={String(selectedKey() === key)}
+              data-selected={String(props.selectedKey === key)}
               // change the key on entering the attribute
-              onPointerEnter={() => setSelectedKey(key)}
-              onFocusIn={() => setSelectedKey(key)}
+              onPointerEnter={() => props.onSelect(key)}
+              onFocusIn={() => props.onSelect(key)}
               class="flex min-h-[30px] items-center gap-ds-12 border-b border-l-2 border-b-gray-2 border-l-transparent py-ds-3 pl-ds-3 last:border-b-0 data-[selected=true]:border-l-gray-11 data-[selected=true]:bg-gray-2"
             >
               <dt class="w-[120px] shrink-0 wrap-anywhere text-gray-12 sm:w-[180px]">{key}</dt>

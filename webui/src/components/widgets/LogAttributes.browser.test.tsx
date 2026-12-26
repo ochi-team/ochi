@@ -2,9 +2,28 @@ import { render } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import LogAttributes from "./LogAttributes";
+import type { LogEntry } from "@/client/query";
+import type { AttributeFilterHandler } from "./LogAttributes";
+import Logs from "./Logs";
 import { HotkeysProvider } from "@/modules/hotkeys";
 import { appHotkeys } from "@/modules/keymap";
+
+async function renderAttributes(entries: LogEntry[], onFilter?: AttributeFilterHandler) {
+  render(() => (
+    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
+      <button>Outside</button>
+      <Logs lines={entries} pending={false} error="" onFilter={onFilter} />
+    </HotkeysProvider>
+  ));
+  flush();
+
+  for (const index of entries.keys()) {
+    await page
+      .getByRole("button", { name: `Attributes for log ${index + 1}`, exact: true })
+      .click();
+  }
+  await page.getByRole("button", { name: "Outside", exact: true }).click();
+}
 
 test.each([
   { value: "hello\nworld", expected: "hello\nworld" },
@@ -13,12 +32,7 @@ test.each([
   { value: false, expected: "false" },
 ])("copies attribute value $expected", async ({ value, expected }) => {
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-  render(() => (
-    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
-      <LogAttributes entry={{ message: value }} />
-    </HotkeysProvider>
-  ));
-  flush();
+  await renderAttributes([{ message: value }]);
 
   await page.getByRole("button", { name: "Copy message value" }).click();
   expect(writeText.mock.calls).toEqual([[expected]]);
@@ -26,13 +40,7 @@ test.each([
 
 test("copies the hovered or focused attribute with Enter or the copy hotkey", async () => {
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-  render(() => (
-    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
-      <LogAttributes entry={{ message: "hello", other: "untouched" }} />
-      <LogAttributes entry={{ second: "another log" }} />
-    </HotkeysProvider>
-  ));
-  flush();
+  await renderAttributes([{ message: "hello", other: "untouched" }, { second: "another log" }]);
 
   await page.getByText("another log", { exact: true }).hover();
   await userEvent.keyboard("y");
@@ -73,14 +81,7 @@ test("copies the hovered or focused attribute with Enter or the copy hotkey", as
 
 test("filters the hovered or focused attribute with F and D", async () => {
   const onFilter = vi.fn();
-  render(() => (
-    <HotkeysProvider scope="global" appHotkeys={appHotkeys}>
-      <LogAttributes entry={{ message: "hello", count: 0 }} onFilter={onFilter} />
-      <LogAttributes entry={{ second: false }} onFilter={onFilter} />
-      <input aria-label="Query" />
-    </HotkeysProvider>
-  ));
-  flush();
+  await renderAttributes([{ message: "hello", count: 0 }, { second: false }], onFilter);
 
   // no attr selected
   await userEvent.keyboard("fd");
@@ -101,6 +102,54 @@ test("filters the hovered or focused attribute with F and D", async () => {
     ["second", false, false],
   ]);
   onFilter.mockClear();
+});
+
+test("attribute shortcuts have one target across focused and hovered logs", async () => {
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const onFilter = vi.fn();
+  await renderAttributes([{ first: "alpha" }, { second: "beta" }], onFilter);
+
+  // the latest attribute hover or focus event selects the target
+  await page.getByRole("button", { name: "Exclude first", exact: true }).click();
+  onFilter.mockClear();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect
+    .element(page.getByRole("button", { name: "Include first", exact: true }))
+    .toHaveFocus();
+  await page.getByText("beta", { exact: true }).hover();
+  await userEvent.keyboard("fdy");
+  expect(onFilter.mock.calls).toEqual([
+    ["second", "beta", false],
+    ["second", "beta", true],
+  ]);
+  expect(writeText.mock.calls).toEqual([["beta"]]);
+  await expect.element(attributeRow("first")).toHaveAttribute("data-selected", "false");
+  await expect.element(attributeRow("second")).toHaveAttribute("data-selected", "true");
+  onFilter.mockClear();
+  writeText.mockClear();
+
+  await userEvent.keyboard("{Tab}");
+  await expect
+    .element(page.getByRole("button", { name: "Exclude first", exact: true }))
+    .toHaveFocus();
+  await userEvent.keyboard("fdy");
+  expect(onFilter.mock.calls).toEqual([
+    ["first", "alpha", false],
+    ["first", "alpha", true],
+  ]);
+  expect(writeText.mock.calls).toEqual([["alpha"]]);
+  await expect.element(attributeRow("first")).toHaveAttribute("data-selected", "true");
+  await expect.element(attributeRow("second")).toHaveAttribute("data-selected", "false");
+  onFilter.mockClear();
+  writeText.mockClear();
+
+    // outside clears focus on any inner attr
+  await page.getByRole("button", { name: "Outside", exact: true }).hover();
+  await userEvent.keyboard("fdy");
+  expect(onFilter.mock.calls).toEqual([]);
+  expect(writeText.mock.calls).toEqual([]);
+  await expect.element(attributeRow("first")).toHaveAttribute("data-selected", "false");
+  await expect.element(attributeRow("second")).toHaveAttribute("data-selected", "false");
 });
 
 function attributeRow(key: string) {
