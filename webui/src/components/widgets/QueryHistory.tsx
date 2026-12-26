@@ -13,7 +13,7 @@ interface HistoryItemsProps {
 }
 
 function HistoryItems(props: HistoryItemsProps) {
-  const { items, current, point, select } = createNavigatable(
+  const { items, active, point, select } = createNavigatable(
     () =>
       props.history.map((query, index) => ({
         query,
@@ -26,7 +26,7 @@ function HistoryItems(props: HistoryItemsProps) {
   useHotkey(
     appHotkeys.select,
     () => {
-      const query = current()?.query;
+      const query = active()?.query;
       if (query) props.select(query);
     },
     { ignoreInputs: false },

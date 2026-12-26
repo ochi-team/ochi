@@ -67,7 +67,7 @@ function LogResults(props: LogResultsProps) {
   // the entire logs screen shares the selected attribute,
   // so the performed actions could have been applied to a single attribute on the screen
   const [selectedAttribute, setSelectedAttribute] = createSignal<SelectedAttribute | null>(null);
-  const { point, select, current } = createNavigatable(
+  const { point, select, active } = createNavigatable(
     () => groups().flatMap((group) => group.lines),
     {
       scrollMarginTop: (line) => line.header!.getBoundingClientRect().height,
@@ -75,9 +75,7 @@ function LogResults(props: LogResultsProps) {
   );
 
   useHotkey(appHotkeys.attributesOpen, () => {
-    // group line element link
-    const row = current()?.element;
-    if (row?.getAttribute("aria-selected") === "true") row.click();
+    active()?.element?.click();
   });
 
   return (

@@ -64,8 +64,17 @@ test("history mouse movement overrides keyboard selection within the same option
   await summary.hover();
   expect(selectedQueries()).toEqual([]);
 
+  // Pointer leave cleared selection. Enter does nothing, so the popup stays open.
   await userEvent.keyboard("{Enter}");
-  expect(setQuery.mock.calls).toEqual([["query 2"]]);
+  expect(setQuery.mock.calls).toEqual([]);
+
+  // The popup is still open. Move up from the remembered position, query 2.
+  await userEvent.keyboard("k");
+  expect(selectedQueries()).toEqual(["query 1"]);
+
+  // Enter chooses the active query and closes the popup.
+  await userEvent.keyboard("{Enter}");
+  expect(setQuery.mock.calls).toEqual([["query 1"]]);
 
   await userEvent.keyboard("h");
   expect(selectedQueries()).toEqual(["query 0"]);

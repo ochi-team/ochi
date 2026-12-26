@@ -76,8 +76,15 @@ test.each(["j", "k"])(
     expect(firstRow.dataset.expanded).toBe("true");
 
     await first.click();
+    await userEvent.keyboard("o");
+    expect(firstRow.dataset.expanded).toBe("true");
+    await userEvent.keyboard("o");
+    expect(firstRow.dataset.expanded).toBe("false");
+
     await page.getByRole("status").hover();
     expect(selectedMessages()).toEqual([]);
+    await userEvent.keyboard("o");
+    expect(firstRow.dataset.expanded).toBe("false");
   },
 );
 
