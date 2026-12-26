@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { useHotkey, useHotkeyLabel } from "@/modules/hotkeys";
 import { appHotkeys, KeymapKey } from "@/modules/keymap";
 import { matchingAttributeFilters } from "@/modules/query";
@@ -6,6 +6,7 @@ import { parseQuerySyntax } from "@/modules/querySyntax";
 import type { JsonValue, LogEntry } from "@/client/query";
 import Button from "@/components/ui/Button";
 import Separator from "@/components/ui/Separator";
+import Keycap from "@/components/ui/Keycap";
 
 export type AttributeFilterHandler = (key: string, value: JsonValue, exclude: boolean) => void;
 
@@ -115,6 +116,7 @@ export default function LogAttributes(props: {
                   label={`Include ${key}`}
                   hotkey={appHotkeys.attributeInclude}
                   symbol="+"
+                  selected={props.selectedKey === key}
                   active={included()}
                   activeClass="aria-pressed:bg-attribute-include-bg! aria-pressed:text-attribute-include-text! aria-pressed:shadow-[inset_0_0_0_1px_var(--color-attribute-include-text)]"
                   onClick={() => props.onFilter?.(key, value, false)}
@@ -123,6 +125,7 @@ export default function LogAttributes(props: {
                   label={`Exclude ${key}`}
                   hotkey={appHotkeys.attributeExclude}
                   symbol="−"
+                  selected={props.selectedKey === key}
                   active={excluded()}
                   activeClass="aria-pressed:bg-attribute-exclude-bg! aria-pressed:text-attribute-exclude-text! aria-pressed:shadow-[inset_0_0_0_1px_var(--color-attribute-exclude-text)]"
                   onClick={() => props.onFilter?.(key, value, true)}
@@ -131,6 +134,7 @@ export default function LogAttributes(props: {
                 <AttributeActionIcon
                   label={`Copy ${key} value`}
                   copied={copiedKey() === key}
+                  selected={props.selectedKey === key}
                   onClick={() => copy(key, value)}
                 />
               </div>
@@ -145,6 +149,7 @@ export default function LogAttributes(props: {
 interface AttributeActionIconProps {
   label: string;
   copied: boolean;
+  selected: boolean;
   onClick: () => Promise<void>;
 }
 
@@ -158,7 +163,8 @@ function AttributeActionIcon(props: AttributeActionIconProps) {
       title={`Copy value (${copyLabel()})`}
       onClick={props.onClick}
       class={[
-        "h-6 w-7 rounded-4 hover:text-gray-12",
+        "h-6 gap-ds-6 rounded-4 hover:text-gray-12",
+        { "w-7": !props.selected, "min-w-[54px] px-ds-4": props.selected },
         { "motion-safe:animate-[copy-feedback_200ms_ease-out]": props.copied },
       ]}
     >
@@ -172,6 +178,7 @@ function AttributeActionIcon(props: AttributeActionIconProps) {
       >
         <use href={`/icons.svg#${props.copied ? "check" : "copy"}`} />
       </svg>
+      <AttributeHotkey label={copyLabel()} selected={props.selected} />
     </Button>
   );
 }
@@ -185,6 +192,9 @@ function AttributeAction(props: {
   label: string;
   hotkey: KeymapKey;
   symbol: string;
+  // the attribute is selected
+  selected: boolean;
+  // the action is active
   active: boolean;
   activeClass: string;
   onClick: () => void;
@@ -199,11 +209,23 @@ function AttributeAction(props: {
       aria-pressed={String(props.active) as "true" | "false"}
       onClick={props.onClick}
       class={[
-        "h-6 w-7 rounded-4 font-sans text-16 leading-20 hover:text-gray-12",
+        "h-6 gap-ds-6 rounded-4 font-sans text-16 leading-20 hover:text-gray-12",
+        { "w-7": !props.selected, "min-w-[54px] px-ds-4": props.selected },
         props.activeClass,
       ]}
     >
       {props.symbol}
+      <AttributeHotkey label={hotkeyLabel()} selected={props.selected} />
     </Button>
+  );
+}
+
+function AttributeHotkey(props: { label: string; selected: boolean }) {
+  return (
+    <Show when={props.selected}>
+      <span aria-hidden="true">
+        <Keycap label={props.label} />
+      </span>
+    </Show>
   );
 }

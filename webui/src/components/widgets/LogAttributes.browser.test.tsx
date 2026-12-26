@@ -143,7 +143,7 @@ test("attribute shortcuts have one target across focused and hovered logs", asyn
   onFilter.mockClear();
   writeText.mockClear();
 
-    // outside clears focus on any inner attr
+  // outside clears focus on any inner attr
   await page.getByRole("button", { name: "Outside", exact: true }).hover();
   await userEvent.keyboard("fdy");
   expect(onFilter.mock.calls).toEqual([]);
