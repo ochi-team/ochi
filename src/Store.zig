@@ -119,6 +119,7 @@ comptime {
 
 const diskUsageSampleIntervalNs = 20 * std.time.ns_per_s;
 const cacheCleanIntervalNs = 30 * std.time.ns_per_s;
+const retentionCheckIntervalNs = std.time.ns_per_min;
 
 const TaskCtx = struct {
     store: *Store,
@@ -126,7 +127,6 @@ const TaskCtx = struct {
     alloc: Allocator,
 };
 
-// TODO: start partitions retention watcher
 pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layout: Layout) !Store {
     errdefer |err| {
         Logger.log(.err, "unexpected failure to init Store", .{ .err = err });
@@ -243,7 +243,9 @@ pub fn start(self: *Store, io: Io, alloc: Allocator) !void {
 
     try self.timerLoop.addTimer(diskUsageSampleIntervalNs, &self.tickCtx, diskUsageSamplerTick);
     try self.timerLoop.addTimer(cacheCleanIntervalNs, &self.tickCtx, cacheEvicterTick);
+    try self.timerLoop.addTimer(retentionCheckIntervalNs, &self.tickCtx, retentionTick);
     try self.timerLoop.start();
+    retentionTick(&self.tickCtx);
 }
 
 pub fn suspendTimers(self: *Store) void {
@@ -316,6 +318,33 @@ fn cacheEvicterTick(ctx: *anyopaque) void {
     taskCtx.store.streamCache.clean();
     taskCtx.store.indexMemBlocksCache.clean();
     taskCtx.store.indexQueryCache.clean();
+}
+
+fn retentionTick(ctx: *anyopaque) void {
+    const taskCtx: *TaskCtx = @ptrCast(@alignCast(ctx));
+    const self = taskCtx.store;
+    self.evictPartitions(taskCtx.io);
+}
+
+/// Removes expired partitions from lookup. The scheduler retires them after readers finish.
+pub fn evictPartitions(self: *Store, io: Io) void {
+    if (!self.operations.add(io)) return;
+    defer self.operations.done(io);
+
+    const minDay = self.retentionMinDay(io);
+    self.partitionsMx.lockUncancelable(io);
+    while (self.partitions.items.len > 0 and self.partitions.items[0].day < minDay) {
+        const partition = self.partitions.orderedRemove(0);
+        if (self.lruPartition == partition) self.lruPartition = null;
+        partition.toRemove.store(true, .release);
+        self.partitionTasks.retire(partition);
+    }
+    self.partitionsMx.unlock(io);
+}
+
+fn retentionMinDay(self: *const Store, io: Io) u32 {
+    const nowNs: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+    return @intCast((nowNs -| self.conf.app.storeRetentionNs()) / std.time.ns_per_day);
 }
 
 fn writeStoreMeter(self: *Store, io: Io, alloc: Allocator) void {

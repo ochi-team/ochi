@@ -163,9 +163,6 @@ pub fn release(self: *Partition, io: Io) void {
     if (prev != 1) return;
 
     self.close(io);
-
-    // TODO: deletion of the partition due to retention or eviction policy
-    // read table release implementation as a sample
 }
 
 pub fn shutdown(self: *Partition, io: Io) void {
@@ -192,6 +189,14 @@ pub fn close(
     self.shutdown(io);
     self.index.recorder.deinit(io, alloc);
     self.data.deinit(io, alloc);
+
+    if (self.toRemove.load(.acquire)) {
+        // TODO: replace all the panics to error logs and error return
+        fs.deleteTreeAbsolute(io, self.path) catch |err| {
+            std.debug.panic("failed to delete partition '{s}': {s}", .{ self.path, @errorName(err) });
+        };
+    }
+
     self.* = undefined;
     alloc.destroy(self);
 }

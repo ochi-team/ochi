@@ -103,6 +103,88 @@ test "partition tasks are started by store, not by opening a partition" {
     try testing.expectEqualDeep(before, countTasks(store.timerLoop));
 }
 
+test "partition retention eviction waits for readers and clears the LRU" {
+    try withIngestionStore(testing.allocator, struct {
+        fn check(alloc: Allocator, store: *Store, _: u64) !void {
+            const io = testing.io;
+            const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+            const minDay: u32 = @intCast((now - store.conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            const originalConf = store.conf;
+            var conf = originalConf.*;
+            store.conf = &conf;
+            defer store.conf = originalConf;
+            conf.app.storeRetentionDays += 2;
+            try store.ensurePartition(io, alloc, minDay);
+            try store.ensurePartition(io, alloc, minDay - 2);
+            try store.ensurePartition(io, alloc, minDay - 1);
+            conf.app.storeRetentionDays = originalConf.app.storeRetentionDays;
+            const expired = store.lruPartition.?;
+            expired.retain();
+            var reader: ?*Partition = expired;
+            defer if (reader) |partition| partition.release(io);
+            store.evictPartitions(io);
+            try testing.expectEqual(1, store.partitions.items.len);
+            try testing.expectEqual(minDay, store.partitions.items[0].day);
+            try testing.expectEqual(null, store.lruPartition);
+            try testing.expectEqual(2, expired.refCounter.load(.acquire));
+            try Dir.accessAbsolute(io, expired.path, .{});
+            const expiredPath = try alloc.dupe(u8, expired.path);
+            defer alloc.free(expiredPath);
+            reader = null;
+            expired.release(io);
+            store.partitionTasks.collectStopped();
+            try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
+        }
+    }.check, false);
+}
+
+test "partition retention timer schedules eviction and removes expired partitions" {
+    const alloc = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(path);
+    var conf = Conf.getConf();
+    const runtime = try Runtime.init(io, alloc, path, conf.app.maxCachePortion);
+    defer runtime.deinit(alloc);
+    runtime.cpus = 1;
+    var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
+    const layout = try Layout.make(io, path, &pathBuf);
+    defer layout.partitionsDir.close(io);
+    var store = try Store.init(io, alloc, &conf, runtime, layout);
+    defer store.deinit(io, alloc);
+    const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+    const expiredDay: u32 = @intCast((now - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+    try store.ensurePartition(io, alloc, expiredDay);
+    const expiredPath = try alloc.dupe(u8, store.lruPartition.?.path);
+    defer alloc.free(expiredPath);
+    conf.app.storeRetentionDays -= 1;
+    try store.start(io, alloc);
+    {
+        TimerLoop.spinLock(&store.timerLoop.pendingMx);
+        defer store.timerLoop.pendingMx.unlock();
+        var retentionTimers: usize = 0;
+        const ctx: *anyopaque = &store.tickCtx;
+        for (store.timerLoop.entries.items) |entry| {
+            if (entry.ctx == ctx and entry.intervalMs == std.time.ms_per_min) retentionTimers += 1;
+        }
+        for (store.timerLoop.pendingEntries.items) |entry| {
+            if (entry.ctx == ctx and entry.intervalMs == std.time.ms_per_min) retentionTimers += 1;
+        }
+        try testing.expectEqual(1, retentionTimers);
+    }
+    // Bound the wait so a broken task cannot hang the test.
+    for (0..500) |_| {
+        Dir.accessAbsolute(io, expiredPath, .{}) catch |err| switch (err) {
+            error.FileNotFound => return,
+            else => return err,
+        };
+        try Io.sleep(io, .fromMilliseconds(10), .awake);
+    }
+    return error.RetentionWorkerTimeout;
+}
+
 test "partitionKeyFormat" {
     const io = testing.io;
     const inst = try zeit.instant(io, .{ .source = .{ .time = .{
