@@ -31,6 +31,7 @@ const PartitionTasks = @import("store/PartitionTasks.zig");
 const Partition = @import("Partition.zig");
 const MemBlock = @import("store/index/MemBlock.zig");
 const filenames = @import("filenames.zig");
+const fs = @import("fs.zig");
 const Conf = @import("Conf.zig");
 const Runtime = @import("Runtime.zig");
 const TimestampsEncoder = @import("store/data/TimestampsEncoder.zig");
@@ -203,6 +204,7 @@ pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layo
 
 fn setupPartitions(self: *Store, io: Io, alloc: Allocator, layout: Layout) !void {
     // TODO: try making it parallel, it speed up start up time
+    const minDay = self.retentionMinDay(io);
     var it = layout.partitionsDir.iterate();
     // TODO: ban while loops via linter and set explicit loops
     while (try it.next(io)) |entry| {
@@ -218,6 +220,11 @@ fn setupPartitions(self: *Store, io: Io, alloc: Allocator, layout: Layout) !void
         errdefer alloc.free(partitionPath);
 
         const day = try dayFromKey(io, entry.name);
+        if (day < minDay) {
+            try fs.deleteTreeAbsolute(io, partitionPath);
+            alloc.free(partitionPath);
+            continue;
+        }
         const indexPath = try std.fs.path.join(alloc, &.{ partitionPath, filenames.indexTables });
         errdefer alloc.free(indexPath);
         const dataPath = try std.fs.path.join(alloc, &.{ partitionPath, filenames.dataTables });

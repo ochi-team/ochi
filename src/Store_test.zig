@@ -103,6 +103,48 @@ test "partition tasks are started by store, not by opening a partition" {
     try testing.expectEqualDeep(before, countTasks(store.timerLoop));
 }
 
+test "partition retention removes expired directories on startup" {
+    const f = struct {
+        fn check(retention: u16) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            var tmp = testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+            defer alloc.free(path);
+            var conf = Conf.getConf();
+            conf.app.storeRetentionDays = retention;
+            const runtime = try Runtime.init(io, alloc, path, conf.app.maxCachePortion);
+            defer runtime.deinit(alloc);
+            runtime.cpus = 1;
+            var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
+            const layout = try Layout.make(io, path, &pathBuf);
+            defer layout.partitionsDir.close(io);
+            const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+            const minDay: u32 = @intCast((now - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            var expiredKey: [8]u8 = undefined;
+            _ = try Store.partitionKeyBuf(io, &expiredKey, minDay - 1);
+            // An expired directory must not need valid recorder files.
+            try layout.partitionsDir.createDir(io, &expiredKey, .default_dir);
+            {
+                var store = try Store.init(io, alloc, &conf, runtime, layout);
+                defer store.deinit(io, alloc);
+                try store.ensurePartition(io, alloc, minDay);
+                try store.ensurePartition(io, alloc, minDay + 1);
+            }
+            var store = try Store.init(io, alloc, &conf, runtime, layout);
+            defer store.deinit(io, alloc);
+            try testing.expectEqual(2, store.partitions.items.len);
+            try testing.expectEqualDeep([_]u32{ minDay, minDay + 1 }, [_]u32{
+                store.partitions.items[0].day, store.partitions.items[1].day,
+            });
+            try testing.expectError(error.FileNotFound, layout.partitionsDir.access(io, &expiredKey, .{}));
+        }
+    }.check;
+    try f(0);
+    try f(2);
+}
+
 test "partition retention eviction waits for readers and clears the LRU" {
     try withIngestionStore(testing.allocator, struct {
         fn check(alloc: Allocator, store: *Store, _: u64) !void {
@@ -283,7 +325,8 @@ test "init opens existing partitions, sorts them and sets lru, ignores files in 
     const dummyFile = try Dir.createFileAbsolute(io, dummyFileWriter.buffered(), .{});
     defer dummyFile.close(io);
 
-    const conf = Conf.getConf();
+    var conf = Conf.getConf();
+    conf.app.storeRetentionDays = std.math.maxInt(u16);
     const runtime = try Runtime.init(io, alloc, storePath, conf.app.maxCachePortion);
     defer runtime.deinit(alloc);
 
@@ -505,7 +548,8 @@ test "shutdown timer-driven partition rollback does not wait for its own loop" {
             defer tmp.cleanup();
             const root = try tmp.dir.realPathFileAlloc(io, ".", alloc);
             defer alloc.free(root);
-            const conf = Conf.getConf();
+            var conf = Conf.getConf();
+            conf.app.storeRetentionDays = std.math.maxInt(u16);
             const runtime = try Runtime.init(io, alloc, root, conf.app.maxCachePortion);
             defer runtime.deinit(alloc);
             var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
@@ -580,7 +624,8 @@ test "shutdown initialization rollback keeps shared dependencies alive for opene
             defer tmp.cleanup();
             const root = try tmp.dir.realPathFileAlloc(io, ".", alloc);
             defer alloc.free(root);
-            const conf = Conf.getConf();
+            var conf = Conf.getConf();
+            conf.app.storeRetentionDays = std.math.maxInt(u16);
             const runtime = try Runtime.init(io, alloc, root, conf.app.maxCachePortion);
             defer runtime.deinit(alloc);
             var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
