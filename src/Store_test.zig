@@ -18,6 +18,7 @@ const makeStreamID = @import("store/lines.zig").makeStreamID;
 const Sink = @import("store/query/Sink.zig");
 
 const Partition = @import("Partition.zig");
+const TimerLoop = @import("stds/xev/TimerLoop.zig");
 const filenames = @import("filenames.zig");
 const Conf = @import("Conf.zig");
 const Runtime = @import("Runtime.zig");
@@ -62,6 +63,44 @@ test "example reads an indexed line and isolates tenants" {
             try testing.expectEqual(null, try store.example(io, request, alloc, 2));
         }
     }.check, false);
+}
+
+test "partition tasks are started by store, not by opening a partition" {
+    const alloc = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(path);
+    const conf = Conf.getConf();
+    const runtime = try Runtime.init(io, alloc, path, conf.app.maxCachePortion);
+    defer runtime.deinit(alloc);
+    runtime.cpus = 1;
+    var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
+    const layout = try Layout.make(io, path, &pathBuf);
+    defer layout.partitionsDir.close(io);
+    var store = try Store.init(io, alloc, &conf, runtime, layout);
+    defer store.deinit(io, alloc);
+    const countTasks = struct {
+        fn count(loop: *TimerLoop) [2]usize {
+            TimerLoop.spinLock(&loop.pendingMx);
+            defer loop.pendingMx.unlock();
+            return .{ loop.entries.items.len + loop.pendingEntries.items.len, loop.wakeHandlers.items.len };
+        }
+    }.count;
+    var key: [8]u8 = undefined;
+    _ = try Store.partitionKeyBuf(io, &key, 0);
+    const partitionPath = try std.fs.path.join(alloc, &.{ layout.partitionsPath, &key });
+    defer alloc.free(partitionPath);
+    const indexPath = try std.fs.path.join(alloc, &.{ partitionPath, filenames.indexTables });
+    defer alloc.free(indexPath);
+    const dataPath = try std.fs.path.join(alloc, &.{ partitionPath, filenames.dataTables });
+    defer alloc.free(dataPath);
+    try Partition.createDir(io, partitionPath, indexPath, dataPath);
+    const before = countTasks(store.timerLoop);
+    const partition = try Partition.open(io, alloc, partitionPath, indexPath, dataPath, 0, store.streamCache, runtime, store.timestampsEncoders, store.compressionPool, store.decompressionPool, store.threadPool, store.timerLoop);
+    defer partition.release(io);
+    try testing.expectEqualDeep(before, countTasks(store.timerLoop));
 }
 
 test "partitionKeyFormat" {

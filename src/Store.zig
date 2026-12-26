@@ -26,6 +26,7 @@ const lineLatestFirst = @import("store/lines.zig").lineLatestFirst;
 const Query = @import("query/Query.zig");
 
 const TimerLoop = @import("stds/xev/TimerLoop.zig");
+const PartitionTasks = @import("store/PartitionTasks.zig");
 
 const Partition = @import("Partition.zig");
 const MemBlock = @import("store/index/MemBlock.zig");
@@ -91,6 +92,7 @@ threadPool: *xev.ThreadPool,
 meter: StoreMeter,
 
 timerLoop: *TimerLoop,
+partitionTasks: *PartitionTasks,
 tickCtx: TaskCtx = undefined,
 stopped: Stop = .{},
 operations: Countdown = .{},
@@ -173,6 +175,7 @@ pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layo
 
         const timerLoop = try TimerLoop.init(alloc);
         errdefer timerLoop.deinit();
+        const partitionTasks = try PartitionTasks.init(io, alloc, timerLoop);
 
         break :blk .{
             .lockFile = file,
@@ -189,6 +192,7 @@ pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layo
             .runtime = runtime,
             .conf = conf,
             .timerLoop = timerLoop,
+            .partitionTasks = partitionTasks,
         };
     };
     errdefer store.deinit(io, alloc);
@@ -233,6 +237,7 @@ fn setupPartitions(self: *Store, io: Io, alloc: Allocator, layout: Layout) !void
 
 pub fn start(self: *Store, io: Io, alloc: Allocator) !void {
     errdefer self.stopped.stop(io);
+    errdefer self.suspendTimers();
 
     self.tickCtx = .{ .store = self, .io = io, .alloc = alloc };
 
@@ -252,8 +257,10 @@ pub fn shutdown(self: *Store, io: Io) void {
     self.operations.close(io);
     self.operations.wait(io);
     self.stopped.stop(io);
+    self.partitionTasks.collectStopped();
     for (self.partitions.items) |partition| {
         std.debug.assert(partition.refCounter.load(.acquire) == 1);
+        self.partitionTasks.stop(partition);
         partition.shutdown(io);
     }
 }
@@ -266,6 +273,7 @@ pub fn deinit(self: *Store, io: Io, alloc: Allocator) void {
         partition.release(io);
     }
     self.partitions.deinit(alloc);
+    self.partitionTasks.deinit();
     self.timerLoop.deinit();
     self.threadPool.shutdown();
     self.threadPool.deinit();
@@ -779,6 +787,9 @@ fn openPartition(
         self.threadPool,
         self.timerLoop,
     );
+
+    errdefer partition.release(io);
+    try self.partitionTasks.start(partition);
 
     self.pathsBuf.appendAssumeCapacity(path);
     self.pathsBuf.appendAssumeCapacity(indexPath);
