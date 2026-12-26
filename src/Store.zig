@@ -492,7 +492,10 @@ pub fn addLines(
             self.partitionsMx.lockUncancelable(io);
             defer self.partitionsMx.unlock(io);
 
-            break :blk try self.getPartitionOrLru(io, allocator, firstDay);
+            break :blk self.getPartitionOrLru(io, allocator, firstDay) catch |err| switch (err) {
+                error.ExpiredPartition => break :hotpath,
+                else => return err,
+            };
         };
         defer partition.release(io);
 
@@ -549,7 +552,10 @@ pub fn addLines(
             self.partitionsMx.lockUncancelable(io);
             defer self.partitionsMx.unlock(io);
 
-            break :blk try self.getPartitionOrLru(io, allocator, day);
+            break :blk self.getPartitionOrLru(io, allocator, day) catch |err| switch (err) {
+                error.ExpiredPartition => continue,
+                else => return err,
+            };
         };
         defer partition.release(io);
 
@@ -719,7 +725,8 @@ fn getLruPartition(self: *Store, day: u32) ?*Partition {
     return null;
 }
 
-/// ensures the designated day partition is open
+/// Ensures the designated day partition is open.
+/// Returns error.ExpiredPartition if a missing partition is outside retention.
 // TODO: the admission API becomes confusing,
 // better to move to a designated public API and not to use store for data access/ingestion,
 // same for the others admission covered data: partitions, recorders
@@ -749,9 +756,9 @@ fn getPartition(self: *Store, io: Io, alloc: Allocator, day: u32) !*Partition {
         return part;
     }
 
-    // TODO: what if a partition is deleted, we might want to return null,
-    // handle it outside, log a warning showing the partition is missing
-    // due to being deprecated (identify whether it's out of the retention period)
+    // Eviction can advance the cutoff after ingestion checks its timestamps.
+    // Check under partitionsMx before opening a directory that may still be retiring.
+    if (day < self.retentionMinDay(io)) return error.ExpiredPartition;
 
     var partitionKey: [8]u8 = undefined;
     const partitionKeySlice = try partitionKeyBuf(io, &partitionKey, day);
