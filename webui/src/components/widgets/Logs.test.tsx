@@ -58,15 +58,15 @@ test("logs group UTC dates and show time, severity and full payload", () => {
 });
 
 test.each([
-  { pending: false, elapsedMs: undefined, status: "Showing 0 logs" },
-  { pending: false, elapsedMs: 0, status: "Showing 0 logs, executed in 0ms" },
-  { pending: false, elapsedMs: 42, status: "Showing 0 logs, executed in 42ms" },
+  { pending: false, elapsedMs: undefined, status: "Results 0 logs" },
+  { pending: false, elapsedMs: 0, status: "Results 0 logs Completed 0 ms" },
+  { pending: false, elapsedMs: 42, status: "Results 0 logs Completed 42 ms" },
   { pending: true, elapsedMs: 42, status: "Running" },
 ])("logs state: $status", ({ pending, elapsedMs, status }) => {
   render(() => <Logs lines={[]} pending={pending} error="" elapsedMs={elapsedMs} />);
   flush();
 
-  expect(screen.getByRole("status").textContent).toBe(status);
+  expect(screen.getByRole("status").textContent?.trim()).toBe(status);
 });
 
 test("logs retain unknown timestamps and render data as text", () => {

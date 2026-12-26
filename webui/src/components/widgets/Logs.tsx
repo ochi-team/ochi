@@ -39,18 +39,25 @@ export default function Logs(props: LogsProps) {
           </Alert>
         </Show>
 
+        <header class="flex h-12 shrink-0 items-center border-b border-gray-6 bg-gray-2 px-ds-16 font-system text-12 leading-16">
+          <div role="status" class="flex flex-wrap items-center gap-x-ds-12">
+            <span class="font-semibold text-gray-12">Results</span>{" "}
+            <span class="text-text-secondary">
+              {props.lines.length.toLocaleString("en-US")} logs
+            </span>
+            <Show when={props.elapsedMs !== undefined}>
+              {" "}
+              <span class="text-status-info-text">Completed</span>{" "}
+              <span class="text-text-disabled">{props.elapsedMs} ms</span>
+            </Show>
+          </div>
+        </header>
         <LogResults
           lines={props.lines}
           empty={props.empty}
           query={props.query}
           onFilter={props.onFilter}
         />
-        <footer class="flex h-10 shrink-0 items-center justify-between border-t border-gray-6 px-ds-16 text-11 leading-14 text-gray-11">
-          <span role="status">
-            Showing {props.lines.length} logs
-            <Show when={props.elapsedMs !== undefined}>, executed in {props.elapsedMs}ms</Show>
-          </span>
-        </footer>
       </section>
     </Show>
   );
@@ -273,7 +280,7 @@ function LogLine(props: LogLineProps) {
           props.line.element = row;
         }}
         data-navigation-index={props.line.index}
-        class="cursor-pointer aria-selected:bg-gray-2 data-[expanded=true]:bg-gray-2 [&[data-expanded=true]>td:first-child]:border-log-selection-border"
+        class="cursor-pointer aria-selected:bg-gray-2 data-[expanded=true]:bg-gray-2 [&[data-expanded=false]>td]:border-b [&[data-expanded=false]>td]:border-b-gray-3 [&[data-expanded=true]>td:first-child]:border-log-selection-border"
       >
         <td class="w-[116px] border-l-2 border-transparent py-ds-5 pr-ds-8 pl-ds-12 align-top text-12 whitespace-nowrap text-gray-11">
           <time datetime={props.line.timestamp} title={props.line.timestamp}>
@@ -303,7 +310,7 @@ function LogLine(props: LogLineProps) {
         <tr>
           <td
             colspan={3}
-            class="border-l-2 border-log-selection-border pt-ds-10 pr-ds-16 pb-ds-12 pl-ds-12 sm:pl-[182px]"
+            class="border-b border-l-2 border-log-selection-border border-b-gray-3 pt-ds-10 pr-ds-16 pb-ds-12 pl-ds-12 sm:pl-[182px]"
           >
             <LogAttributes
               entry={props.line.entry}
