@@ -25,6 +25,8 @@ export function createNavigatable<T extends NavigatableItem>(
   useHotkey(appHotkeys.down, () => move(1), { ignoreInputs: options.ignoreInputs ?? true });
   useHotkey(appHotkeys.up, () => move(-1), { ignoreInputs: options.ignoreInputs ?? true });
 
+  // current returns the last position
+  // TODO: make this api to return an active position and support its change on pointer move
   function current() {
     const state = navigation();
     return state.items[state.position];

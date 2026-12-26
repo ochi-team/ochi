@@ -5,6 +5,8 @@ import type { JsonValue, LogEntry } from "@/client/query";
 import LogsSkeleton from "./LogsSkeleton";
 import LogAttributes, { type AttributeFilterHandler } from "./LogAttributes";
 import { createNavigatable } from "@/modules/navigation";
+import { useHotkey } from "@/modules/hotkeys";
+import { appHotkeys } from "@/modules/keymap";
 
 const SEVERITY_KEYS = ["level", "lvl", "@level", "severity"];
 
@@ -65,8 +67,17 @@ function LogResults(props: LogResultsProps) {
   // the entire logs screen shares the selected attribute,
   // so the performed actions could have been applied to a single attribute on the screen
   const [selectedAttribute, setSelectedAttribute] = createSignal<SelectedAttribute | null>(null);
-  const { point, select } = createNavigatable(() => groups().flatMap((group) => group.lines), {
-    scrollMarginTop: (line) => line.header!.getBoundingClientRect().height,
+  const { point, select, current } = createNavigatable(
+    () => groups().flatMap((group) => group.lines),
+    {
+      scrollMarginTop: (line) => line.header!.getBoundingClientRect().height,
+    },
+  );
+
+  useHotkey(appHotkeys.attributesOpen, () => {
+    // group line element link
+    const row = current()?.element;
+    if (row?.getAttribute("aria-selected") === "true") row.click();
   });
 
   return (
