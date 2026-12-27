@@ -439,11 +439,18 @@ fn haltAfterFailure(self: *DataRecorder, io: Io, err: anyerror) void {
 /// Repeatable before destruction; leaves buffered ingestion available for flushing or error cleanup.
 // TODO: make using this API instead of directly managing stopped state in the tests
 pub fn drain(self: *DataRecorder, io: Io) void {
-    self.halt(io);
-    // join before detaching, otherwise an arm can appear after the barrier
-    self.jobs.wait(io);
-    self.timerLoop.detach(io, self, &self.taskCtx, drainTimers);
+    self.timerLoop.drainOwner(io, self.backgroundOwner());
     self.releaseTimerReferences(io);
+}
+
+/// Describes the jobs and callbacks that must finish before destruction.
+pub fn backgroundOwner(self: *DataRecorder) TimerLoop.Owner {
+    return .{
+        .ctx = self,
+        .periodicCtx = &self.taskCtx,
+        .jobs = &self.jobs,
+        .cancel = drainTimers,
+    };
 }
 
 pub fn shutdown(self: *DataRecorder, io: Io, alloc: Allocator) !void {

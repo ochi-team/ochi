@@ -2,6 +2,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const xev = @import("xev");
 const Logger = @import("logging");
+const Countdown = @import("../Countdown.zig");
 
 const TimerLoop = @This();
 
@@ -61,6 +62,24 @@ wakeHandlers: std.ArrayList(WakeHandler) = .empty,
 stopping: std.atomic.Value(bool) = .init(false),
 pool: std.heap.MemoryPool(Entry),
 detaching: ?*Detach = null,
+
+/// Describes an owner's scheduling admission and loop callbacks.
+pub const Owner = struct {
+    ctx: *anyopaque,
+    periodicCtx: *anyopaque,
+    /// Counts all jobs that can publish timers or access the owner.
+    jobs: *Countdown,
+    /// Called on the loop thread after jobs finish. Returns true when all completions are dead.
+    cancel: *const fn (*anyopaque, *xev.Loop) bool,
+};
+
+/// Synchronous barrier for standalone owners and initialization rollback.
+/// Published owners must call this outside the loop thread.
+pub fn drainOwner(self: *TimerLoop, io: std.Io, owner: Owner) void {
+    owner.jobs.close(io);
+    owner.jobs.wait(io);
+    self.detach(io, owner.ctx, owner.periodicCtx, owner.cancel);
+}
 
 const Detach = struct {
     ctx: *anyopaque,

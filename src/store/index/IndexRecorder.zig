@@ -247,11 +247,18 @@ fn haltAfterFailure(self: *IndexRecorder, io: Io, err: anyerror) void {
 /// Detaches callbacks, then releases their remaining table references.
 /// Repeatable before destruction; leaves buffered ingestion available for flushing or error cleanup.
 pub fn drain(self: *IndexRecorder, io: Io) void {
-    self.halt(io);
-    // Join timer-arm publishers before detaching; otherwise an arm can appear after the barrier.
-    self.jobs.wait(io);
-    self.timerLoop.detach(io, self, &self.taskCtx, drainTimers);
+    self.timerLoop.drainOwner(io, self.backgroundOwner());
     self.releaseTimerReferences(io);
+}
+
+/// Describes the jobs and callbacks that must finish before destruction.
+pub fn backgroundOwner(self: *IndexRecorder) TimerLoop.Owner {
+    return .{
+        .ctx = self,
+        .periodicCtx = &self.taskCtx,
+        .jobs = &self.jobs,
+        .cancel = drainTimers,
+    };
 }
 
 // TODO: find an approach to make it never fail,
