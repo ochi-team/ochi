@@ -101,6 +101,143 @@ test "partition retention removes expired directories before opening recorders" 
     try f(2);
 }
 
+test "partition retention preserves populated readers, rejects dangling writes, and keeps retained data on reopen" {
+    const f = struct {
+        fn check(holdReader: bool, stopBeforeRelease: bool) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            var tmp = testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+            defer alloc.free(path);
+            var conf = Conf.getConf();
+            conf.app.storeRetentionDays = 2;
+            const runtime = try Runtime.init(io, alloc, path, conf.app.maxCachePortion);
+            defer runtime.deinit(alloc);
+            runtime.cpus = 1;
+            var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
+            const layout = try Layout.make(io, path, &pathBuf);
+            defer layout.partitionsDir.close(io);
+            const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+            const day: u32 = @intCast(now / std.time.ns_per_day);
+            var fields = [_]Field{.{ .key = "message", .value = "kept" }};
+            var tags = [_]Field{.{ .key = "source", .value = "retention" }};
+            const encoded = try encodeTags(alloc, &tags);
+            defer alloc.free(encoded);
+            const sid = makeStreamID(1, encoded);
+            {
+                var store = try Store.init(io, alloc, &conf, runtime, layout);
+                defer store.deinit(io, alloc);
+                for (1..4) |offset| {
+                    var lines = [_]Line{
+                        .{ .timestampNs = @as(u64, day) * std.time.ns_per_day + offset, .fields = .view(&fields) },
+                        .{ .timestampNs = @as(u64, day - 1) * std.time.ns_per_day + offset, .fields = .view(&fields) },
+                    };
+                    try store.addLines(io, alloc, &lines, &tags, encoded, sid);
+                    switch (offset) {
+                        1 => try store.flush(io, alloc),
+                        2 => for (store.partitions.items) |partition| {
+                            try partition.data.flushDataShards(io, alloc, true);
+                        },
+                        // Let the deadline or shutdown flush the last row.
+                        3 => {},
+                        else => unreachable,
+                    }
+                }
+                const expired = store.lruPartition.?;
+                try testing.expectEqual(day - 1, expired.day);
+                const expiredPath = try alloc.dupe(u8, expired.path);
+                defer alloc.free(expiredPath);
+                var reader: ?*Partition = null;
+                if (holdReader) {
+                    expired.retain();
+                    reader = expired;
+                }
+                defer if (reader) |partition| partition.release(io);
+                conf.app.storeRetentionDays = 0;
+                try store.start(io, alloc);
+                try testing.expectEqual(1, store.partitions.items.len);
+                try testing.expectEqual(day, store.partitions.items[0].day);
+                try testing.expectEqual(null, store.lruPartition);
+                try testing.expectError(error.PartitionExpired, store.ensurePartition(io, alloc, day - 1));
+                if (holdReader) {
+                    try Dir.accessAbsolute(io, expiredPath, .{});
+                    try testing.expectEqual(1, expired.refCounter.load(.acquire));
+                    try expectRows(&store, expired, &fields, 2);
+                    if (stopBeforeRelease) store.suspendTimers();
+                    var rejected = [_]Line{.{
+                        .timestampNs = @as(u64, day - 1) * std.time.ns_per_day + 4,
+                        .fields = .view(&fields),
+                    }};
+                    var rejectedList = std.ArrayList(Line).initBuffer(&rejected);
+                    rejectedList.items.len = rejected.len;
+                    try testing.expectError(error.PartitionExpired, expired.addLines(
+                        io,
+                        alloc,
+                        rejectedList,
+                        &tags,
+                        encoded,
+                        sid,
+                        store.indexMemBlocksCache,
+                        store.lookupPool,
+                    ));
+                    try expectRows(&store, expired, &fields, 2);
+                    reader = null;
+                    expired.release(io);
+                }
+                if (stopBeforeRelease) {
+                    store.shutdown(io);
+                } else {
+                    // Bound the wait so a broken retirement cannot hang the test.
+                    for (0..500) |_| {
+                        Dir.accessAbsolute(io, expiredPath, .{}) catch |err| switch (err) {
+                            error.FileNotFound => break,
+                            else => return err,
+                        };
+                        try Io.sleep(io, .fromMilliseconds(10), .awake);
+                    }
+                }
+                try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
+                try expectRows(&store, store.partitions.items[0], &fields, 2);
+            }
+            var reopened = try Store.init(io, alloc, &conf, runtime, layout);
+            defer reopened.deinit(io, alloc);
+            try testing.expectEqual(1, reopened.partitions.items.len);
+            try testing.expectEqual(day, reopened.partitions.items[0].day);
+            try expectRows(&reopened, reopened.partitions.items[0], &fields, 3);
+        }
+
+        fn expectRows(store: *Store, partition: *Partition, fields: []const Field, minRows: usize) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            var arena = std.heap.ArenaAllocator.init(alloc);
+            defer arena.deinit();
+            const request = arena.allocator();
+            var sink: Sink = .{};
+            defer sink.deinit(request);
+            const start = @as(u64, partition.day) * std.time.ns_per_day;
+            try partition.queryLines(io, request, alloc, 1, .{
+                .start = start,
+                .end = start + std.time.ns_per_day,
+                .tagsExpr = &.{ .predicate = .{ .key = "source", .value = "retention", .op = .equal } },
+            }, store.indexMemBlocksCache, store.indexQueryCache, &sink);
+            Store.keepLatestLines(request, &sink.lines, std.math.maxInt(usize));
+            // Row 3 can stay in a shard until its deadline or shutdown.
+            try testing.expect(sink.lines.items.len >= minRows and sink.lines.items.len <= 3);
+            const Row = struct { timestampNs: u64, fields: []const Field };
+            for (sink.lines.items, 0..) |line, i| {
+                try testing.expectEqualDeep(Row{ .timestampNs = start + sink.lines.items.len - i, .fields = fields }, Row{
+                    .timestampNs = line.timestampNs,
+                    .fields = line.fields.items,
+                });
+            }
+        }
+    }.check;
+    try f(false, false);
+    try f(true, false);
+    try f(true, true);
+}
+
 test "partitionKeyFormat" {
     const io = testing.io;
     const inst = try zeit.instant(io, .{ .source = .{ .time = .{
