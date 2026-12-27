@@ -102,24 +102,6 @@ pub fn detach(self: *TimerLoop, io: std.Io, ctx: *anyopaque, periodicCtx: *anyop
     request.done.waitUncancelable(io);
 }
 
-/// Polls cancellation without blocking. Call only from a timer callback on this loop.
-/// The owner must close scheduling admission and finish its publishers first.
-pub fn pollDetach(self: *TimerLoop, ctx: *anyopaque, periodicCtx: *anyopaque, drain: *const fn (*anyopaque, *xev.Loop) bool) bool {
-    spinLock(&self.pendingMx);
-    defer self.pendingMx.unlock();
-    const periodicDrained = self.detachRegistrations(ctx, periodicCtx);
-    const ownerDrained = drain(ctx, &self.loop);
-    return periodicDrained and ownerDrained;
-}
-
-/// Checks scheduler ownership before recorder resources are released.
-pub fn assertDetached(self: *TimerLoop, ctx: *anyopaque, periodicCtx: *anyopaque) void {
-    spinLock(&self.pendingMx);
-    defer self.pendingMx.unlock();
-    const joined = self.stopping.load(.acquire) and self.thread == null;
-    std.debug.assert(joined or !self.hasOwner(ctx, periodicCtx));
-}
-
 fn hasOwner(self: *TimerLoop, ctx: *anyopaque, periodicCtx: *anyopaque) bool {
     for (self.wakeHandlers.items) |handler| {
         if (handler.ctx == ctx) return true;

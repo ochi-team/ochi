@@ -52,7 +52,6 @@ const swapper = swap.Swapper(IndexRecorder, Table);
 const IndexRecorder = @import("IndexRecorder.zig");
 const TableTimerSlot = IndexRecorder.TableTimerSlot;
 const tableTimerCallback = IndexRecorder.tableTimerCallback;
-const PartitionTasks = @import("../PartitionTasks.zig");
 
 const testing = std.testing;
 
@@ -112,8 +111,8 @@ fn countDiskItemsInRecorder(recorder: *IndexRecorder) u64 {
 
 fn startTasks(self: *IndexRecorder, io: Io, alloc: Allocator) !void {
     if (self.timerLoop.stopping.load(.acquire)) return;
-    try PartitionTasks.startRecorder(io, alloc, self);
-    const registrations = PartitionTasks.registrations(self);
+    try self.startTasks(io, alloc);
+    const registrations = self.taskRegistrations();
     try self.timerLoop.register(&registrations);
 }
 
@@ -771,7 +770,6 @@ test "IndexRecorder background flusher survives load" {
     }
     recorder.maxMemBlockSize = 256;
     try startTasks(recorder, io, alloc);
-    defer PartitionTasks.stopRecorder(io, recorder);
 
     var g: std.Io.Group = .init;
     errdefer g.cancel(io);
@@ -792,7 +790,6 @@ test "IndexRecorder background flusher survives load" {
     }
 
     try g.await(io);
-    PartitionTasks.stopRecorder(io, recorder);
     try recorder.shutdown(io, alloc);
 
     try testing.expectEqual(0, countMemItemsInRecorder(recorder));
@@ -833,7 +830,6 @@ test "IndexRecorder disk table merger survives large load" {
         timerLoop.deinit();
     }
     try startTasks(recorder, io, alloc);
-    defer PartitionTasks.stopRecorder(io, recorder);
 
     const minItemLen = 512;
     const maxItemLen = maxEntrySize;
@@ -871,7 +867,6 @@ test "IndexRecorder disk table merger survives large load" {
     }
 
     try g.await(io);
-    PartitionTasks.stopRecorder(io, recorder);
     try recorder.shutdown(io, alloc);
 
     try testing.expectEqual(0, countMemItemsInRecorder(recorder));

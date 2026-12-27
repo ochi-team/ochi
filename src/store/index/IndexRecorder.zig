@@ -218,6 +218,18 @@ pub fn createDir(io: Io, path: []const u8) !void {
     try fs.syncPathAndParentDir(io, path);
 }
 
+pub fn startTasks(self: *IndexRecorder, io: Io, alloc: Allocator) !void {
+    for (0..self.concurrency) |_| try self.startDiskTablesMerge(io, alloc);
+}
+
+pub fn taskRegistrations(self: *IndexRecorder) [3]TimerLoop.Registration {
+    return .{
+        .{ .wake = .{ .ctx = self, .cb = deadlineWakeHandler } },
+        .{ .timer = .{ .intervalNs = std.time.ns_per_s, .ctx = &self.taskCtx, .tick = memBlockFlusherTick } },
+        .{ .timer = .{ .intervalNs = 5 * std.time.ns_per_s, .ctx = &self.taskCtx, .tick = cacheInvalidationTick } },
+    };
+}
+
 pub fn halt(self: *IndexRecorder, io: Io) void {
     self.jobs.close(io);
 }
@@ -227,11 +239,12 @@ fn haltAfterFailure(self: *IndexRecorder, io: Io, err: anyerror) void {
     self.halt(io);
 }
 
-/// Joins jobs and releases timer references after the scheduler has removed callbacks.
+/// Joins jobs and detaches callbacks before releasing timer references.
 pub fn drain(self: *IndexRecorder, io: Io) void {
     self.halt(io);
     self.jobs.wait(io);
-    self.timerLoop.assertDetached(self, &self.taskCtx);
+    // Join publishers first so no timer request can appear after detachment.
+    self.timerLoop.detach(io, self, &self.taskCtx, drainTimers);
     self.releaseTimerReferences(io);
 }
 
@@ -242,6 +255,15 @@ pub fn shutdown(self: *IndexRecorder, io: Io, alloc: Allocator) !void {
     std.debug.assert(self.memTables.items.len == 0);
     std.debug.assert(self.blocksToFlush.items.len == 0);
     for (self.entries.shards) |shard| std.debug.assert(shard.blocks.items.len == 0);
+}
+
+fn drainTimers(ctx: *anyopaque, loop: *xev.Loop) bool {
+    const self: *IndexRecorder = @ptrCast(@alignCast(ctx));
+    var drained = true;
+    for (&self.tableTimerSlots) |*slot| {
+        if (!TimerLoop.cancelTimer(loop, slot.xevTimer, &slot.completion, &slot.cancelCompletion)) drained = false;
+    }
+    return drained;
 }
 
 pub fn flushForce(self: *IndexRecorder, io: Io, alloc: Allocator) !void {
@@ -597,7 +619,7 @@ fn requestTableTimer(self: *IndexRecorder, table: *Table) void {
     self.timerLoop.notify();
 }
 
-pub fn deadlineWakeHandler(ctx: *anyopaque, loop: *xev.Loop) void {
+fn deadlineWakeHandler(ctx: *anyopaque, loop: *xev.Loop) void {
     const self: *IndexRecorder = @ptrCast(@alignCast(ctx));
     if (self.jobs.isClosed(self.taskCtx.io)) return;
 
@@ -709,7 +731,7 @@ fn runDiskTablesMerger(self: *IndexRecorder, io: Io, alloc: Allocator) void {
     };
 }
 
-pub fn memBlockFlusherTick(ctx: *anyopaque) void {
+fn memBlockFlusherTick(ctx: *anyopaque) void {
     const z = tracy.Zone.begin(.{
         .src = @src(),
         .name = "IndexRecorder.memBlockFlusherTick",
@@ -731,7 +753,7 @@ pub fn memBlockFlusherTick(ctx: *anyopaque) void {
     self.flushBlocksDestination.clearRetainingCapacity();
 }
 
-pub fn cacheInvalidationTick(ctx: *anyopaque) void {
+fn cacheInvalidationTick(ctx: *anyopaque) void {
     const tickCtx: *TaskCtx = @ptrCast(@alignCast(ctx));
     const self = tickCtx.recorder;
 

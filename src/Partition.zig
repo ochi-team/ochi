@@ -149,6 +149,12 @@ pub fn open(
         .streamCache = streamCache,
     };
 
+    if (!timerLoop.stopping.load(.acquire)) {
+        try indexRecorder.startTasks(io, alloc);
+        try data.startTasks(io, alloc);
+        const registrations = indexRecorder.taskRegistrations() ++ data.taskRegistrations();
+        try timerLoop.register(&registrations);
+    }
     return partition;
 }
 

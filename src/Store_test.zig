@@ -65,7 +65,7 @@ test "example reads an indexed line and isolates tenants" {
     }.check, false);
 }
 
-test "partition tasks are started by store, not by opening a partition" {
+test "opening a partition starts its tasks and release detaches them" {
     const alloc = testing.allocator;
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
@@ -98,8 +98,12 @@ test "partition tasks are started by store, not by opening a partition" {
     defer alloc.free(dataPath);
     try Partition.createDir(io, partitionPath, indexPath, dataPath);
     const before = countTasks(store.timerLoop);
-    const partition = try Partition.open(io, alloc, partitionPath, indexPath, dataPath, 0, store.streamCache, runtime, store.timestampsEncoders, store.compressionPool, store.decompressionPool, store.threadPool, store.timerLoop);
-    defer partition.release(io);
+    {
+        const partition = try Partition.open(io, alloc, partitionPath, indexPath, dataPath, 0, store.streamCache, runtime, store.timestampsEncoders, store.compressionPool, store.decompressionPool, store.threadPool, store.timerLoop);
+        defer partition.release(io);
+        const running = countTasks(store.timerLoop);
+        try testing.expectEqualDeep(.{ before[0] + 2, before[1] + 2 }, running);
+    }
     try testing.expectEqualDeep(before, countTasks(store.timerLoop));
 }
 
@@ -174,7 +178,7 @@ test "partition retention eviction waits for readers and clears the LRU" {
             defer alloc.free(expiredPath);
             reader = null;
             expired.release(io);
-            store.partitionTasks.collectStopped();
+            store.collectRetiredPartitions(io);
             try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
         }
     }.check, false);
@@ -243,7 +247,7 @@ test "partition retention does not reopen an evicted day during ingestion" {
             try testing.expectError(error.ExpiredPartition, store.ensurePartition(io, alloc, minDay - 1));
             reader = null;
             expired.release(io);
-            store.partitionTasks.collectStopped();
+            store.collectRetiredPartitions(io);
             try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
             try testing.expectError(error.ExpiredPartition, store.ensurePartition(io, alloc, minDay - 1));
             // Put the expired day in the grouped path after its directory has been deleted.
