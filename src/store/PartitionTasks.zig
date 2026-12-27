@@ -10,6 +10,13 @@ const TimerLoop = @import("../stds/xev/TimerLoop.zig");
 
 const PartitionTasks = @This();
 
+// TODO: When the coroutine runtime replaces xev, keep partition ownership here,
+// but move timer registration and cancellation behind a runtime task scope.
+// Closing admission and joining tasks must precede partition destruction.
+
+// TODO: If many partitions wait on readers, benchmark this scan against notifications
+// from the last reader and job completion. Measure CPU use and reclamation delay
+// before replacing polling; notifications must not lose the coordinator's reference.
 // Retry retirement without waiting for the next retention check.
 const retirementIntervalNs = 100 * std.time.ns_per_ms;
 const cacheInvalidationIntervalNs = 5 * std.time.ns_per_s;
@@ -92,10 +99,17 @@ fn collect(self: *PartitionTasks, stopped: bool) void {
         }
         link.* = partition.nextEvicted;
         partition.nextEvicted = null;
+        // TODO: Benchmark timer delays during bulk eviction on slow storage. Transfer
+        // ready partitions to a cleanup executor instead of flushing and deleting on
+        // the loop thread. Run cleanup outside retiredMx. Keep ownership on submission
+        // failure, and join cleanup before the store frees paths and shared resources.
         partition.release(self.io);
     }
 }
 
+// TODO: Before adding another background owner, share the stop protocol with
+// stop(): close all owners, finish publishers, then detach callbacks. Keep the
+// blocking and polling paths consistent. Test both with a publisher still running.
 fn pollStop(self: *PartitionTasks, partition: *Partition) bool {
     const index = partition.index.recorder;
     const data = partition.data;
@@ -108,6 +122,8 @@ fn pollStop(self: *PartitionTasks, partition: *Partition) bool {
     return indexDetached and dataDetached;
 }
 
+// TODO: Add a locked Countdown.isIdle() query so changes to job accounting do
+// not require this coordinator to know its mutex and counter representation.
 fn jobsFinished(io: Io, recorder: anytype) bool {
     recorder.jobs.mx.lockUncancelable(io);
     defer recorder.jobs.mx.unlock(io);
@@ -145,6 +161,9 @@ pub fn stopRecorder(io: Io, recorder: anytype) void {
     recorder.drain(io);
 }
 
+// TODO: Before adding another recorder timer type, move timer cancellation into
+// each recorder. Keep timer storage and its cancellation together so a new timer
+// cannot be omitted here. Test that all completions are dead before destruction.
 fn CancelTimers(comptime Recorder: type) type {
     return struct {
         fn run(ctx: *anyopaque, loop: *xev.Loop) bool {
