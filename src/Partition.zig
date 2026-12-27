@@ -245,6 +245,8 @@ pub fn addLines(
     blocksCache: *Cache(*MemBlock),
     lookupPool: *LookupPool,
 ) !void {
+    if (self.toRemove.load(.acquire)) return error.PartitionExpired;
+
     const z = tracy.Zone.begin(.{
         .src = @src(),
         .name = "Partition.addLine",

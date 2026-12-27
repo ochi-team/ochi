@@ -717,9 +717,8 @@ fn getPartition(self: *Store, io: Io, alloc: Allocator, day: u32) !*Partition {
         return part;
     }
 
-    // TODO: what if a partition is deleted, we might want to return null,
-    // handle it outside, log a warning showing the partition is missing
-    // due to being deprecated (identify whether it's out of the retention period)
+    // A previous partition for this day can still be waiting for its last reader.
+    if (day < self.retentionMinDay(io)) return error.PartitionExpired;
 
     var partitionKey: [8]u8 = undefined;
     const partitionKeySlice = try partitionKeyBuf(io, &partitionKey, day);
