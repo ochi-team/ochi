@@ -45,10 +45,38 @@ pub fn done(self: *Countdown, io: Io) void {
     if (self.pending == 0) self.changed.broadcast(io);
 }
 
+/// Returns whether all admitted jobs have finished.
+pub fn isIdle(self: *Countdown, io: Io) bool {
+    self.mx.lockUncancelable(io);
+    defer self.mx.unlock(io);
+    return self.pending == 0;
+}
+
 pub fn wait(self: *Countdown, io: Io) void {
     self.mx.lockUncancelable(io);
     defer self.mx.unlock(io);
     while (self.pending != 0) self.changed.waitUncancelable(io, &self.mx);
+}
+
+test "Countdown isIdle tracks admitted jobs after admission closes" {
+    const testing = std.testing;
+    const f = struct {
+        fn check(count: usize) !void {
+            const io = testing.io;
+            var jobs: Countdown = .{};
+            try testing.expect(jobs.isIdle(io));
+            for (0..count) |_| try testing.expect(jobs.add(io));
+            jobs.close(io);
+            try testing.expectEqual(count == 0, jobs.isIdle(io));
+            for (0..count) |i| {
+                jobs.done(io);
+                try testing.expectEqual(i + 1 == count, jobs.isIdle(io));
+            }
+        }
+    }.check;
+    try f(0);
+    try f(1);
+    try f(3);
 }
 
 test "shutdown Countdown cancellation cannot complete a drain with reserved jobs" {
