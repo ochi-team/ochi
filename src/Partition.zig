@@ -64,6 +64,9 @@ streamCache: *Cache(void),
 // TODO: worth moving it to Arc object, there are already 4 managed types:
 // partition, cache node, index and data tables
 refCounter: std.atomic.Value(u32) = .init(1),
+toRemove: std.atomic.Value(bool) = .init(false),
+retirementOwners: [2]TimerLoop.Owner = undefined,
+retirement: TimerLoop.Retirement = undefined,
 
 /// Partition is a managed resource by a ref counter,
 /// therefore it requires an allocator
@@ -147,6 +150,13 @@ pub fn open(
         .streamCache = streamCache,
     };
 
+    partition.retirementOwners = .{ indexRecorder.backgroundOwner(), data.backgroundOwner() };
+    partition.retirement = .{
+        .ctx = partition,
+        .owners = &partition.retirementOwners,
+        .cleanup = cleanupRetired,
+    };
+
     // TODO: currently non active partitions still keep running background tasks,
     // add a background task to identify non active partitions and stop their loops
     if (!timerLoop.stopping.load(.acquire)) {
@@ -170,10 +180,11 @@ pub fn release(self: *Partition, io: Io) void {
 
     if (prev != 1) return;
 
+    if (self.toRemove.load(.acquire)) {
+        self.data.timerLoop.retire(io, &self.retirement);
+        return;
+    }
     self.close(io);
-
-    // TODO: deletion of the partition due to retention or eviction policy
-    // read table release implementation as a sample
 }
 
 pub fn shutdown(self: *Partition, io: Io) void {
@@ -200,8 +211,18 @@ pub fn close(
     self.shutdown(io);
     self.index.recorder.deinit(io, alloc);
     self.data.deinit(io, alloc);
+    if (self.toRemove.load(.acquire)) {
+        fs.deleteTreeAbsolute(io, self.path) catch |err| {
+            std.debug.panic("failed to delete partition '{s}': {s}", .{ self.path, @errorName(err) });
+        };
+    }
     self.* = undefined;
     alloc.destroy(self);
+}
+
+fn cleanupRetired(ctx: *anyopaque, io: Io) void {
+    const self: *Partition = @ptrCast(@alignCast(ctx));
+    self.close(io);
 }
 
 pub fn createDir(io: Io, path: []const u8, indexPath: []const u8, dataPath: []const u8) !void {
