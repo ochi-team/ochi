@@ -64,6 +64,43 @@ test "example reads an indexed line and isolates tenants" {
     }.check, false);
 }
 
+test "partition retention removes expired directories before opening recorders" {
+    const f = struct {
+        fn check(retention: u16) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            var tmp = testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+            defer alloc.free(path);
+            var conf = Conf.getConf();
+            conf.app.storeRetentionDays = retention;
+            const runtime = try Runtime.init(io, alloc, path, conf.app.maxCachePortion);
+            defer runtime.deinit(alloc);
+            runtime.cpus = 1;
+            var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
+            const layout = try Layout.make(io, path, &pathBuf);
+            defer layout.partitionsDir.close(io);
+            const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+            const minDay: u32 = @intCast((now - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            var expiredKey: [8]u8 = undefined;
+            _ = try Store.partitionKeyBuf(io, &expiredKey, minDay - 1);
+            // Expired directories do not need valid recorder files.
+            try layout.partitionsDir.createDir(io, &expiredKey, .default_dir);
+            var retainedKey: [8]u8 = undefined;
+            _ = try Store.partitionKeyBuf(io, &retainedKey, minDay);
+            try layout.partitionsDir.createDir(io, &retainedKey, .default_dir);
+            var store = try Store.init(io, alloc, &conf, runtime, layout);
+            defer store.deinit(io, alloc);
+            try testing.expectEqual(1, store.partitions.items.len);
+            try testing.expectEqual(minDay, store.partitions.items[0].day);
+            try testing.expectError(error.FileNotFound, layout.partitionsDir.access(io, &expiredKey, .{}));
+        }
+    }.check;
+    try f(0);
+    try f(2);
+}
+
 test "partitionKeyFormat" {
     const io = testing.io;
     const inst = try zeit.instant(io, .{ .source = .{ .time = .{
@@ -162,7 +199,8 @@ test "init opens existing partitions, sorts them and sets lru, ignores files in 
     const dummyFile = try Dir.createFileAbsolute(io, dummyFileWriter.buffered(), .{});
     defer dummyFile.close(io);
 
-    const conf = Conf.getConf();
+    var conf = Conf.getConf();
+    conf.app.storeRetentionDays = std.math.maxInt(u16);
     const runtime = try Runtime.init(io, alloc, storePath, conf.app.maxCachePortion);
     defer runtime.deinit(alloc);
 
@@ -444,10 +482,12 @@ test "shutdown timer-driven partition rollback does not wait for its own loop" {
             try testing.expectEqual(0, store.partitions.items.len);
         }
     };
-    try Attempt.run(0, false);
-    try Attempt.run(1, false);
-    try Attempt.run(0, true);
-    try Attempt.run(1, true);
+    const now: u64 = @intCast(Io.Timestamp.now(testing.io, .real).nanoseconds);
+    const day: u32 = @intCast(now / std.time.ns_per_day);
+    try Attempt.run(day - 1, false);
+    try Attempt.run(day, false);
+    try Attempt.run(day - 1, true);
+    try Attempt.run(day, true);
 }
 
 test "shutdown initialization rollback keeps shared dependencies alive for opened partitions" {
@@ -469,8 +509,10 @@ test "shutdown initialization rollback keeps shared dependencies alive for opene
             {
                 var store = try Store.init(io, alloc, &conf, runtime, layout);
                 defer store.deinit(io, alloc);
+                const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+                const firstDay = now / std.time.ns_per_day - count;
                 for (0..count) |day| {
-                    try store.ensurePartition(io, alloc, @intCast(day));
+                    try store.ensurePartition(io, alloc, @intCast(firstDay + day));
                 }
             }
 
@@ -515,8 +557,9 @@ test "ensurePartition reuses partition, updates lru, and retains only Store owne
     var store = try Store.init(io, alloc, &conf, runtime, layout);
     defer store.deinit(io, alloc);
 
-    const dayOne: u64 = 10;
-    const dayTwo: u64 = 11;
+    const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+    const dayTwo: u32 = @intCast(now / std.time.ns_per_day);
+    const dayOne = dayTwo - 1;
 
     try testing.expectEqual(0, store.partitions.items.len);
 
@@ -562,8 +605,10 @@ test "flush doesn't crash overflow when the store has more partitions than reten
     // flush requests every partition through a retentionDays-entry buffer,
     // creating max + 1 partitions makes getPartitions write parts[30],
     // validate it doesn't fail on out of bound
+    const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+    const firstDay = (now - conf.app.storeRetentionNs()) / std.time.ns_per_day;
     for (0..Store.retentionDays + 1) |day| {
-        try store.ensurePartition(io, alloc, @intCast(day));
+        try store.ensurePartition(io, alloc, @intCast(firstDay + day));
     }
     try testing.expectEqual(31, store.partitions.items.len);
 
