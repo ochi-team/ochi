@@ -62,6 +62,11 @@ wakeHandlers: std.ArrayList(WakeHandler) = .empty,
 stopping: std.atomic.Value(bool) = .init(false),
 pool: std.heap.MemoryPool(Entry),
 detaching: ?*Detach = null,
+retiring: ?*Retirement = null,
+retirementIo: ?std.Io = null,
+cleanupTasks: std.Io.Group = .init,
+retirementTimer: xev.Timer,
+retirementCompletion: xev.Completion = .{},
 
 /// Describes an owner's scheduling admission and loop callbacks.
 pub const Owner = struct {
@@ -73,12 +78,112 @@ pub const Owner = struct {
     cancel: *const fn (*anyopaque, *xev.Loop) bool,
 };
 
+/// Keep this request and its owners alive until cleanup runs. Cleanup may free them.
+pub const Retirement = struct {
+    ctx: *anyopaque,
+    owners: []const Owner,
+    cleanup: *const fn (*anyopaque, std.Io) void,
+    io: std.Io = undefined,
+    next: ?*Retirement = null,
+    state: enum { active, queued, cleaning } = .active,
+};
+
+/// Closes owner admission and queues retirement. Safe from timer and wake callbacks.
+/// Call only after public users release their references. Cleanup takes ownership.
+/// All retirements on this loop must use the same I/O instance.
+pub fn retire(self: *TimerLoop, io: std.Io, request: *Retirement) void {
+    for (request.owners) |owner| owner.jobs.close(io);
+    {
+        spinLock(&self.pendingMx);
+        defer self.pendingMx.unlock();
+        std.debug.assert(request.state == .active);
+        if (self.retirementIo) |previous| {
+            std.debug.assert(previous.userdata == io.userdata and previous.vtable == io.vtable);
+        } else {
+            self.retirementIo = io;
+        }
+        request.io = io;
+        request.state = .queued;
+        request.next = self.retiring;
+        self.retiring = request;
+    }
+    self.notify();
+}
+
 /// Synchronous barrier for standalone owners and initialization rollback.
 /// Published owners must call this outside the loop thread.
 pub fn drainOwner(self: *TimerLoop, io: std.Io, owner: Owner) void {
     owner.jobs.close(io);
     owner.jobs.wait(io);
     self.detach(io, owner.ctx, owner.periodicCtx, owner.cancel);
+}
+
+/// Stops the driver and finishes all submitted retirements. Close caller admission first.
+pub fn finishRetirements(self: *TimerLoop, io: std.Io) void {
+    self.stop();
+    self.join();
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    while (true) {
+        const request = blk: {
+            spinLock(&self.pendingMx);
+            defer self.pendingMx.unlock();
+            const request = self.retiring orelse break;
+            self.retiring = request.next;
+            request.state = .cleaning;
+            break :blk request;
+        };
+        // The driver is stopped. No callback can enter while these jobs finish.
+        for (request.owners) |owner| self.drainOwner(request.io, owner);
+        request.cleanup(request.ctx, request.io);
+    }
+    self.cleanupTasks.await(io) catch unreachable;
+}
+
+fn pollRetirements(self: *TimerLoop) void {
+    var link = &self.retiring;
+    while (link.*) |request| {
+        var drained = true;
+        for (request.owners) |owner| {
+            if (!owner.jobs.isIdle(request.io)) {
+                drained = false;
+                continue;
+            }
+            const registrationsDrained = self.detachRegistrations(owner.ctx, owner.periodicCtx);
+            const timersDrained = owner.cancel(owner.ctx, &self.loop);
+            if (!registrationsDrained or !timersDrained) drained = false;
+        }
+        if (!drained) {
+            link = &request.next;
+            continue;
+        }
+
+        // Cleanup can free the request before concurrent() returns.
+        link.* = request.next;
+        request.state = .cleaning;
+        self.cleanupTasks.concurrent(request.io, cleanupRetired, .{request}) catch |err| {
+            request.state = .queued;
+            link.* = request;
+            link = &request.next;
+            Logger.log(.err, "failed to schedule owner cleanup", .{ .err = err });
+        };
+    }
+    if (self.retiring != null and self.retirementCompletion.state() == .dead) {
+        // A 10 ms retry limits retirement latency without spinning on long jobs.
+        self.retirementTimer.run(&self.loop, &self.retirementCompletion, 10, TimerLoop, self, retirementPollCallback);
+    }
+}
+
+fn cleanupRetired(request: *Retirement) void {
+    request.cleanup(request.ctx, request.io);
+}
+
+fn retirementPollCallback(ud: ?*TimerLoop, _: *xev.Loop, _: *xev.Completion, result: xev.Timer.RunError!void) xev.CallbackAction {
+    result catch |err| {
+        Logger.log(.err, "failed to poll owner retirement", .{ .err = err });
+    };
+    ud.?.notify();
+    return .disarm;
 }
 
 const Detach = struct {
@@ -265,6 +370,7 @@ pub fn init(alloc: Allocator) !*TimerLoop {
         .loop = loop,
         .wake = wake,
         .pool = pool,
+        .retirementTimer = try xev.Timer.init(),
     };
     return self;
 }
@@ -272,6 +378,7 @@ pub fn init(alloc: Allocator) !*TimerLoop {
 pub fn deinit(self: *TimerLoop) void {
     self.stop();
     self.join();
+    if (self.retirementIo) |io| self.finishRetirements(io);
     self.loop.deinit();
     self.wake.deinit();
     self.entries.deinit(self.alloc);
@@ -390,8 +497,22 @@ fn wakeCallback(
                 link = &request.next;
             }
         }
-        for (self.wakeHandlers.items) |h| h.cb(h.ctx, loop);
+        self.pollRetirements();
         if (self.detaching != null) self.notify();
+    }
+
+    var i: usize = 0;
+    while (true) {
+        const handler = blk: {
+            spinLock(&self.pendingMx);
+            defer self.pendingMx.unlock();
+            if (self.stopping.load(.acquire) or i >= self.wakeHandlers.items.len) break;
+            const handler = self.wakeHandlers.items[i];
+            i += 1;
+            break :blk handler;
+        };
+        // A handler can enqueue retirement or register more work.
+        handler.cb(handler.ctx, loop);
     }
 
     return .rearm;

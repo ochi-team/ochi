@@ -2,8 +2,208 @@ const std = @import("std");
 
 const TimerLoop = @import("TimerLoop.zig");
 const xev = @import("xev");
+const Countdown = @import("../Countdown.zig");
 
 const testing = std.testing;
+
+test "TimerLoop retirement waits for jobs, cancels callbacks, and cleans outside the driver" {
+    const Owner = struct {
+        io: std.Io,
+        loop: *TimerLoop,
+        jobs: Countdown = .{},
+        timer: xev.Timer,
+        completion: xev.Completion = .{},
+        cancellation: xev.Completion = .{},
+        owners: [1]TimerLoop.Owner = undefined,
+        retirement: TimerLoop.Retirement = undefined,
+        queued: std.Io.Event = .unset,
+        cleaned: std.Io.Event = .unset,
+        driverThread: ?std.Thread.Id = null,
+        cleanupThread: ?std.Thread.Id = null,
+        callbacksDead: bool = false,
+        cleanupCount: usize = 0,
+
+        fn tick(ctx: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            if (self.jobs.isClosed(self.io)) return;
+            self.driverThread = std.Thread.getCurrentId();
+            self.timer.run(&self.loop.loop, &self.completion, std.time.ms_per_hour, @This(), self, deadline);
+            self.loop.retire(self.io, &self.retirement);
+            self.queued.set(self.io);
+        }
+
+        fn wake(ctx: *anyopaque, _: *xev.Loop) void {
+            tick(ctx);
+        }
+
+        fn deadline(_: ?*@This(), _: *xev.Loop, _: *xev.Completion, result: xev.Timer.RunError!void) xev.CallbackAction {
+            std.debug.assert(result == error.Canceled);
+            return .disarm;
+        }
+
+        fn cancel(ctx: *anyopaque, loop: *xev.Loop) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return TimerLoop.cancelTimer(loop, self.timer, &self.completion, &self.cancellation);
+        }
+
+        fn cleanup(ctx: *anyopaque, io: std.Io) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.loop.drainOwner(io, self.owners[0]);
+            self.cleanupThread = std.Thread.getCurrentId();
+            self.callbacksDead = self.completion.state() == .dead and self.cancellation.state() == .dead;
+            self.cleanupCount += 1;
+            self.cleaned.set(io);
+        }
+
+        fn run(fromWake: bool, stopWithPendingJob: bool) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            const loop = try TimerLoop.init(alloc);
+            defer loop.deinit();
+            var owner: @This() = .{ .io = io, .loop = loop, .timer = try xev.Timer.init() };
+            owner.owners = .{.{ .ctx = &owner, .periodicCtx = &owner, .jobs = &owner.jobs, .cancel = cancel }};
+            owner.retirement = .{ .ctx = &owner, .owners = &owner.owners, .cleanup = cleanup };
+            try testing.expect(owner.jobs.add(io));
+            // Release the admitted job before teardown even if an assertion fails.
+            defer {
+                if (!owner.jobs.isIdle(io)) owner.jobs.done(io);
+                loop.finishRetirements(io);
+            }
+            if (fromWake) {
+                try loop.addWakeHandler(&owner, wake);
+            } else {
+                try loop.addTimer(std.time.ns_per_ms, &owner, tick);
+            }
+            try loop.start();
+            loop.notify();
+            const timeout: std.Io.Timeout = .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } };
+            try owner.queued.waitTimeout(io, timeout);
+            try testing.expect(!owner.jobs.add(io));
+            try testing.expect(!owner.cleaned.isSet());
+            const Survivor = struct {
+                io: std.Io,
+                called: std.Io.Event = .unset,
+                fn tick(ctx: *anyopaque) void {
+                    const self: *@This() = @ptrCast(@alignCast(ctx));
+                    self.called.set(self.io);
+                }
+            };
+            var survivor: Survivor = .{ .io = io };
+            try loop.addTimer(std.time.ns_per_ms, &survivor, Survivor.tick);
+            try survivor.called.waitTimeout(io, timeout);
+            if (stopWithPendingJob) {
+                loop.stop();
+                loop.join();
+            }
+            owner.jobs.done(io);
+            if (stopWithPendingJob) {
+                loop.finishRetirements(io);
+            } else {
+                try owner.cleaned.waitTimeout(io, timeout);
+                try testing.expect(owner.callbacksDead);
+                try testing.expect(owner.driverThread.? != owner.cleanupThread.?);
+            }
+            loop.finishRetirements(io);
+            try testing.expectEqual(1, owner.cleanupCount);
+        }
+    };
+    try Owner.run(false, false);
+    try Owner.run(true, false);
+    try Owner.run(false, true);
+    try Owner.run(true, true);
+}
+
+test "TimerLoop retirement keeps cleanup queued when the executor is full" {
+    const Owner = struct {
+        jobs: Countdown = .{},
+        polled: std.Io.Event = .unset,
+        io: std.Io,
+        cleanups: usize = 0,
+
+        fn cancel(ctx: *anyopaque, _: *xev.Loop) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.polled.set(self.io);
+            return true;
+        }
+
+        fn cleanup(ctx: *anyopaque, _: std.Io) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.cleanups += 1;
+        }
+
+        fn run(started: bool) !void {
+            const alloc = testing.allocator;
+            var threaded = std.Io.Threaded.init(alloc, .{ .concurrent_limit = .nothing });
+            defer threaded.deinit();
+            const io = threaded.io();
+            const loop = try TimerLoop.init(alloc);
+            defer loop.deinit();
+            var owner: @This() = .{ .io = io };
+            const owners = [_]TimerLoop.Owner{.{ .ctx = &owner, .periodicCtx = &owner, .jobs = &owner.jobs, .cancel = cancel }};
+            var retirement: TimerLoop.Retirement = .{ .ctx = &owner, .owners = &owners, .cleanup = cleanup };
+            defer loop.finishRetirements(io);
+            if (started) try loop.start();
+            loop.retire(io, &retirement);
+            if (started) {
+                try owner.polled.waitTimeout(io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } });
+                TimerLoop.spinLock(&loop.pendingMx);
+                const state = retirement.state;
+                const cleanups = owner.cleanups;
+                loop.pendingMx.unlock();
+                try testing.expectEqual(.queued, state);
+                try testing.expectEqual(0, cleanups);
+            }
+            loop.finishRetirements(io);
+            try testing.expectEqual(1, owner.cleanups);
+        }
+    };
+    try Owner.run(false);
+    try Owner.run(true);
+}
+
+test "TimerLoop retirement cleanup can free its request and owner" {
+    const Observer = struct {
+        remaining: std.atomic.Value(usize),
+        done: std.Io.Event = .unset,
+    };
+    const Owner = struct {
+        alloc: std.mem.Allocator,
+        observer: *Observer,
+        retirement: TimerLoop.Retirement = undefined,
+
+        fn cleanup(ctx: *anyopaque, io: std.Io) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            const observer = self.observer;
+            self.alloc.destroy(self);
+            if (observer.remaining.fetchSub(1, .acq_rel) == 1) observer.done.set(io);
+        }
+
+        fn run(startFirst: bool, count: usize) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            const loop = try TimerLoop.init(alloc);
+            defer loop.deinit();
+            var observer: Observer = .{ .remaining = .init(count) };
+            defer loop.finishRetirements(io);
+            if (startFirst) try loop.start();
+            for (0..count) |_| {
+                const owner = try alloc.create(@This());
+                owner.* = .{ .alloc = alloc, .observer = &observer };
+                owner.retirement = .{ .ctx = owner, .owners = &.{}, .cleanup = cleanup };
+                loop.retire(io, &owner.retirement);
+            }
+            if (!startFirst) try loop.start();
+            loop.notify();
+            try observer.done.waitTimeout(io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } });
+            loop.finishRetirements(io);
+            try testing.expectEqual(0, observer.remaining.load(.acquire));
+        }
+    };
+    try Owner.run(false, 1);
+    try Owner.run(false, 17);
+    try Owner.run(true, 1);
+    try Owner.run(true, 17);
+}
 
 test "shutdown TimerLoop driver exit closes admission even without an explicit stop request" {
     const alloc = testing.allocator;
