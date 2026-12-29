@@ -62,6 +62,8 @@ pub fn encode(self: *ValuesEncoder, values: []const []const u8, columnValues: *C
         return result;
     }
 
+    // TODO: experiment with pco (clickhouse), RLE, bitpacking fastlane, dfor (fastlane), FOR
+    // https://www.tigerdata.com/blog/adaptive-integer-compression-aic-in-timescaledb
     if (try self.tryUintEncoding(values)) |result| {
         return result;
     }
@@ -70,6 +72,7 @@ pub fn encode(self: *ValuesEncoder, values: []const []const u8, columnValues: *C
         return result;
     }
 
+    // TODO: experiment with wallaby float codec (clickhouse)
     if (try self.tryFloat64Encoding(values)) |result| {
         return result;
     }

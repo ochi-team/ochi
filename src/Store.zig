@@ -26,10 +26,12 @@ const lineLatestFirst = @import("store/lines.zig").lineLatestFirst;
 const Query = @import("query/Query.zig");
 
 const TimerLoop = @import("stds/xev/TimerLoop.zig");
+const PartitionTasks = @import("store/PartitionTasks.zig");
 
 const Partition = @import("Partition.zig");
 const MemBlock = @import("store/index/MemBlock.zig");
 const filenames = @import("filenames.zig");
+const fs = @import("fs.zig");
 const Conf = @import("Conf.zig");
 const Runtime = @import("Runtime.zig");
 const TimestampsEncoder = @import("store/data/TimestampsEncoder.zig");
@@ -91,6 +93,7 @@ threadPool: *xev.ThreadPool,
 meter: StoreMeter,
 
 timerLoop: *TimerLoop,
+partitionTasks: *PartitionTasks,
 tickCtx: TaskCtx = undefined,
 stopped: Stop = .{},
 operations: Countdown = .{},
@@ -117,6 +120,7 @@ comptime {
 
 const diskUsageSampleIntervalNs = 20 * std.time.ns_per_s;
 const cacheCleanIntervalNs = 30 * std.time.ns_per_s;
+const retentionCheckIntervalNs = std.time.ns_per_min;
 
 const TaskCtx = struct {
     store: *Store,
@@ -124,7 +128,6 @@ const TaskCtx = struct {
     alloc: Allocator,
 };
 
-// TODO: start partitions retention watcher
 pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layout: Layout) !Store {
     errdefer |err| {
         Logger.log(.err, "unexpected failure to init Store", .{ .err = err });
@@ -173,6 +176,8 @@ pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layo
 
         const timerLoop = try TimerLoop.init(alloc);
         errdefer timerLoop.deinit();
+        const partitionTasks = try PartitionTasks.init(io, alloc, timerLoop);
+        errdefer partitionTasks.deinit(alloc);
 
         break :blk .{
             .lockFile = file,
@@ -189,6 +194,7 @@ pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layo
             .runtime = runtime,
             .conf = conf,
             .timerLoop = timerLoop,
+            .partitionTasks = partitionTasks,
         };
     };
     errdefer store.deinit(io, alloc);
@@ -198,7 +204,8 @@ pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layo
 }
 
 fn setupPartitions(self: *Store, io: Io, alloc: Allocator, layout: Layout) !void {
-    // TODO: try making it parallel, it speed up start up time
+    // TODO: try making it parallel to speed up start up time
+    const minDay = self.retentionMinDay(io);
     var it = layout.partitionsDir.iterate();
     // TODO: ban while loops via linter and set explicit loops
     while (try it.next(io)) |entry| {
@@ -214,6 +221,11 @@ fn setupPartitions(self: *Store, io: Io, alloc: Allocator, layout: Layout) !void
         errdefer alloc.free(partitionPath);
 
         const day = try dayFromKey(io, entry.name);
+        if (day < minDay) {
+            try fs.deleteTreeAbsolute(io, partitionPath);
+            alloc.free(partitionPath);
+            continue;
+        }
         const indexPath = try std.fs.path.join(alloc, &.{ partitionPath, filenames.indexTables });
         errdefer alloc.free(indexPath);
         const dataPath = try std.fs.path.join(alloc, &.{ partitionPath, filenames.dataTables });
@@ -231,14 +243,19 @@ fn setupPartitions(self: *Store, io: Io, alloc: Allocator, layout: Layout) !void
         null;
 }
 
+// TODO: come up with a way to test the start functions runs background workers,
+// same for recorders
 pub fn start(self: *Store, io: Io, alloc: Allocator) !void {
     errdefer self.stopped.stop(io);
+    errdefer self.suspendTimers();
 
     self.tickCtx = .{ .store = self, .io = io, .alloc = alloc };
 
     try self.timerLoop.addTimer(diskUsageSampleIntervalNs, &self.tickCtx, diskUsageSamplerTick);
     try self.timerLoop.addTimer(cacheCleanIntervalNs, &self.tickCtx, cacheEvicterTick);
+    try self.timerLoop.addTimer(retentionCheckIntervalNs, &self.tickCtx, retentionTick);
     try self.timerLoop.start();
+    self.evictPartitions(io);
 }
 
 pub fn suspendTimers(self: *Store) void {
@@ -252,8 +269,12 @@ pub fn shutdown(self: *Store, io: Io) void {
     self.operations.close(io);
     self.operations.wait(io);
     self.stopped.stop(io);
+
+    // expect timers stopped
+    self.partitionTasks.collectStopped();
     for (self.partitions.items) |partition| {
         std.debug.assert(partition.refCounter.load(.acquire) == 1);
+        self.partitionTasks.stop(partition);
         partition.shutdown(io);
     }
 }
@@ -266,6 +287,7 @@ pub fn deinit(self: *Store, io: Io, alloc: Allocator) void {
         partition.release(io);
     }
     self.partitions.deinit(alloc);
+    self.partitionTasks.deinit(alloc);
     self.timerLoop.deinit();
     self.threadPool.shutdown();
     self.threadPool.deinit();
@@ -308,6 +330,35 @@ fn cacheEvicterTick(ctx: *anyopaque) void {
     taskCtx.store.streamCache.clean();
     taskCtx.store.indexMemBlocksCache.clean();
     taskCtx.store.indexQueryCache.clean();
+}
+
+fn retentionTick(ctx: *anyopaque) void {
+    const taskCtx: *TaskCtx = @ptrCast(@alignCast(ctx));
+    const self = taskCtx.store;
+    self.evictPartitions(taskCtx.io);
+}
+
+pub fn evictPartitions(self: *Store, io: Io) void {
+    if (!self.operations.add(io)) return;
+    defer self.operations.done(io);
+
+    const minDay = self.retentionMinDay(io);
+    self.partitionsMx.lockUncancelable(io);
+    defer self.partitionsMx.unlock(io);
+
+    assert(std.sort.isSorted(*Partition, self.partitions.items, {}, Partition.lessThan));
+
+    while (self.partitions.items.len > 0 and self.partitions.items[0].day < minDay) {
+        const partition = self.partitions.orderedRemove(0);
+        if (self.lruPartition == partition) self.lruPartition = null;
+        partition.toRemove.store(true, .release);
+        self.partitionTasks.retire(partition);
+    }
+}
+
+fn retentionMinDay(self: *const Store, io: Io) u32 {
+    const nowNs: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+    return @intCast((nowNs -| self.conf.app.storeRetentionNs()) / std.time.ns_per_day);
 }
 
 fn writeStoreMeter(self: *Store, io: Io, alloc: Allocator) void {
@@ -424,10 +475,12 @@ pub fn addLines(
     defer z.end();
 
     if (lines.len == 0) return;
+
+    const retention = self.conf.app.storeRetentionNs();
     // TODO: make partition interval configurable
     // in order to being able to test shorter partitions: 1, 2, 3, 6, 12 hours
     const nowNs: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
-    const minDay = (nowNs - self.conf.app.storeRetentionNs()) / std.time.ns_per_day;
+    const minDay = (nowNs - retention) / std.time.ns_per_day;
     // limit the incoming logs to now + 1 day,
     // in case an ingestor sends data with broken timezone or timestamp
     const maxDay = (nowNs + std.time.ns_per_day) / std.time.ns_per_day;
@@ -448,7 +501,18 @@ pub fn addLines(
             self.partitionsMx.lockUncancelable(io);
             defer self.partitionsMx.unlock(io);
 
-            break :blk try self.getPartitionOrLru(io, allocator, firstDay);
+            // up to idx lines are not stored, skip them all since the partition is expired
+            break :blk self.getPartitionOrLru(io, allocator, firstDay) catch |err| switch (err) {
+                error.ExpiredPartition => {
+                    Logger.log(
+                        .info,
+                        "lines skipped due to retention",
+                        .{ .day = firstDay, .retentionMs = retention, .minDay = minDay, .maxDay = maxDay },
+                    );
+                    break :hotpath;
+                },
+                else => return err,
+            };
         };
         defer partition.release(io);
 
@@ -505,7 +569,17 @@ pub fn addLines(
             self.partitionsMx.lockUncancelable(io);
             defer self.partitionsMx.unlock(io);
 
-            break :blk try self.getPartitionOrLru(io, allocator, day);
+            break :blk self.getPartitionOrLru(io, allocator, day) catch |err| switch (err) {
+                error.ExpiredPartition => {
+                    Logger.log(
+                        .info,
+                        "partition skipped due to retention",
+                        .{ .day = day, .retentionMs = retention, .minDay = minDay, .maxDay = maxDay },
+                    );
+                    continue;
+                },
+                else => return err,
+            };
         };
         defer partition.release(io);
 
@@ -705,9 +779,9 @@ fn getPartition(self: *Store, io: Io, alloc: Allocator, day: u32) !*Partition {
         return part;
     }
 
-    // TODO: what if a partition is deleted, we might want to return null,
-    // handle it outside, log a warning showing the partition is missing
-    // due to being deprecated (identify whether it's out of the retention period)
+    // Eviction can advance the cutoff after ingestion checks its timestamps.
+    // Check under partitionsMx before opening a directory that may still be retiring.
+    if (day < self.retentionMinDay(io)) return error.ExpiredPartition;
 
     var partitionKey: [8]u8 = undefined;
     const partitionKeySlice = try partitionKeyBuf(io, &partitionKey, day);
@@ -779,6 +853,9 @@ fn openPartition(
         self.threadPool,
         self.timerLoop,
     );
+    errdefer partition.release(io);
+
+    try self.partitionTasks.start(alloc, partition);
 
     self.pathsBuf.appendAssumeCapacity(path);
     self.pathsBuf.appendAssumeCapacity(indexPath);

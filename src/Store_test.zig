@@ -18,6 +18,7 @@ const makeStreamID = @import("store/lines.zig").makeStreamID;
 const Sink = @import("store/query/Sink.zig");
 
 const Partition = @import("Partition.zig");
+const TimerLoop = @import("stds/xev/TimerLoop.zig");
 const filenames = @import("filenames.zig");
 const Conf = @import("Conf.zig");
 const Runtime = @import("Runtime.zig");
@@ -62,6 +63,218 @@ test "example reads an indexed line and isolates tenants" {
             try testing.expectEqual(null, try store.example(io, request, alloc, 2));
         }
     }.check, false);
+}
+
+test "partition tasks are started by store, not by opening a partition" {
+    const alloc = testing.allocator;
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(path);
+    const conf = Conf.getConf();
+    const runtime = try Runtime.init(io, alloc, path, conf.app.maxCachePortion);
+    defer runtime.deinit(alloc);
+    runtime.cpus = 1;
+    var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
+    const layout = try Layout.make(io, path, &pathBuf);
+    defer layout.partitionsDir.close(io);
+    var store = try Store.init(io, alloc, &conf, runtime, layout);
+    defer store.deinit(io, alloc);
+
+    var key: [8]u8 = undefined;
+    _ = try Store.partitionKeyBuf(io, &key, 0);
+    const partitionPath = try std.fs.path.join(alloc, &.{ layout.partitionsPath, &key });
+    defer alloc.free(partitionPath);
+    const indexPath = try std.fs.path.join(alloc, &.{ partitionPath, filenames.indexTables });
+    defer alloc.free(indexPath);
+    const dataPath = try std.fs.path.join(alloc, &.{ partitionPath, filenames.dataTables });
+    defer alloc.free(dataPath);
+    try Partition.createDir(io, partitionPath, indexPath, dataPath);
+
+    const countTasks = struct {
+        fn count(loop: *TimerLoop) [2]usize {
+            TimerLoop.spinLock(&loop.pendingMx);
+            defer loop.pendingMx.unlock();
+
+            return .{ loop.entries.items.len + loop.pendingEntries.items.len, loop.wakeHandlers.items.len };
+        }
+    }.count;
+
+    const before = countTasks(store.timerLoop);
+    const partition = try Partition.open(io, alloc, partitionPath, indexPath, dataPath, 0, store.streamCache, runtime, store.timestampsEncoders, store.compressionPool, store.decompressionPool, store.threadPool, store.timerLoop);
+    defer partition.release(io);
+    try testing.expectEqualDeep(before, countTasks(store.timerLoop));
+}
+
+test "partition retention removes expired directories on startup" {
+    const f = struct {
+        fn check(retention: u16) !void {
+            const alloc = testing.allocator;
+            const io = testing.io;
+            var tmp = testing.tmpDir(.{});
+            defer tmp.cleanup();
+            const path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+            defer alloc.free(path);
+            var conf = Conf.getConf();
+            conf.app.storeRetentionDays = retention;
+            const runtime = try Runtime.init(io, alloc, path, conf.app.maxCachePortion);
+            defer runtime.deinit(alloc);
+            runtime.cpus = 1;
+            var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
+            const layout = try Layout.make(io, path, &pathBuf);
+            defer layout.partitionsDir.close(io);
+
+            const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+            const minDay: u32 = @intCast((now - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            var expiredKey: [8]u8 = undefined;
+            _ = try Store.partitionKeyBuf(io, &expiredKey, minDay - 1);
+            // an expired directory does not create directories
+            try layout.partitionsDir.createDir(io, &expiredKey, .default_dir);
+
+            {
+                var store = try Store.init(io, alloc, &conf, runtime, layout);
+                defer store.deinit(io, alloc);
+                try store.ensurePartition(io, alloc, minDay);
+                try store.ensurePartition(io, alloc, minDay + 1);
+            }
+            var store = try Store.init(io, alloc, &conf, runtime, layout);
+            defer store.deinit(io, alloc);
+            try testing.expectEqual(2, store.partitions.items.len);
+            try testing.expectEqualDeep([_]u32{ minDay, minDay + 1 }, [_]u32{
+                store.partitions.items[0].day, store.partitions.items[1].day,
+            });
+            try testing.expectError(error.FileNotFound, layout.partitionsDir.access(io, &expiredKey, .{}));
+        }
+    }.check;
+    try f(1);
+    try f(2);
+}
+
+test "partition retention eviction waits for readers and clears the LRU" {
+    try withIngestionStore(testing.allocator, struct {
+        fn check(alloc: Allocator, store: *Store, _: u64) !void {
+            const io = testing.io;
+            const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+            const minDay: u32 = @intCast((now - store.conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            const originalConf = store.conf;
+            var conf = originalConf.*;
+            store.conf = &conf;
+            defer store.conf = originalConf;
+
+            conf.app.storeRetentionDays += 2;
+            try store.ensurePartition(io, alloc, minDay);
+            try store.ensurePartition(io, alloc, minDay - 2);
+            try store.ensurePartition(io, alloc, minDay - 1);
+            conf.app.storeRetentionDays = originalConf.app.storeRetentionDays;
+
+            const expired = store.lruPartition.?;
+            expired.retain();
+            store.evictPartitions(io);
+            try testing.expectEqual(1, store.partitions.items.len);
+            try testing.expectEqual(minDay, store.partitions.items[0].day);
+            // drop from lru not to access on read path,
+            // although we can't delete it yet since the reader retains it
+            try testing.expectEqual(null, store.lruPartition);
+            try testing.expectEqual(2, expired.refCounter.load(.acquire));
+            try Dir.accessAbsolute(io, expired.path, .{});
+
+            var expiredPathBuf: [std.fs.max_path_bytes]u8 = undefined;
+            @memcpy(expiredPathBuf[0..expired.path.len], expired.path);
+            const expiredPath = expiredPathBuf[0..expired.path.len];
+            expired.release(io);
+            store.partitionTasks.collectStopped();
+            try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
+        }
+    }.check, false);
+}
+
+test "partition retention does not reopen an evicted day during ingestion" {
+    const f = struct {
+        var evictStore: ?*Store = null;
+
+        fn now(_: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
+            const timestamp = Io.Timestamp.now(testing.io, clock);
+            if (clock == .real) {
+                if (evictStore) |store| {
+                    evictStore = null;
+                    // The request keeps the old cutoff after eviction advances it by one day.
+                    store.evictPartitions(testing.io);
+                    return .fromNanoseconds(timestamp.nanoseconds - std.time.ns_per_day);
+                }
+            }
+            return timestamp;
+        }
+
+        fn check(alloc: Allocator, store: *Store, _: u64) !void {
+            try run(alloc, store, false);
+            try run(alloc, store, true);
+        }
+
+        fn run(alloc: Allocator, store: *Store, mixedDays: bool) !void {
+            const io = testing.io;
+            const originalConf = store.conf;
+            var conf = originalConf.*;
+            store.conf = &conf;
+            defer store.conf = originalConf;
+            const timestamp: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+            const minDay: u32 = @intCast((timestamp - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            try store.ensurePartition(io, alloc, minDay);
+            const retained = store.lruPartition.?;
+            conf.app.storeRetentionDays += 1;
+            try store.ensurePartition(io, alloc, minDay - 1);
+            conf.app.storeRetentionDays = originalConf.app.storeRetentionDays;
+            const expired = store.lruPartition.?;
+            expired.retain();
+            var reader: ?*Partition = expired;
+            defer if (reader) |partition| partition.release(io);
+            const expiredPath = try alloc.dupe(u8, expired.path);
+            defer alloc.free(expiredPath);
+
+            var vtable = io.vtable.*;
+            vtable.now = now;
+            const racingIo: Io = .{ .userdata = io.userdata, .vtable = &vtable };
+            evictStore = store;
+            defer evictStore = null;
+            var fields = [_]Field{.{ .key = "message", .value = "retention race" }};
+            var lines = [_]Line{
+                .{ .timestampNs = @as(u64, minDay - 1) * std.time.ns_per_day, .fields = .view(&fields) },
+                .{ .timestampNs = @as(u64, minDay) * std.time.ns_per_day, .fields = .view(&fields) },
+            };
+            var tags = [_]Field{.{ .key = "service", .value = "retention" }};
+            const encoded = try encodeTags(alloc, &tags);
+            defer alloc.free(encoded);
+            try store.addLines(racingIo, alloc, lines[0..if (mixedDays) 2 else 1], &tags, encoded, makeStreamID(1, encoded));
+            try testing.expectEqual(1, store.partitions.items.len);
+            try testing.expectEqual(retained, store.partitions.items[0]);
+            try testing.expectEqual(2, expired.refCounter.load(.acquire));
+            try Dir.accessAbsolute(io, expiredPath, .{});
+            try testing.expectError(error.ExpiredPartition, store.ensurePartition(io, alloc, minDay - 1));
+            reader = null;
+            expired.release(io);
+            store.partitionTasks.collectStopped();
+            try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
+            try testing.expectError(error.ExpiredPartition, store.ensurePartition(io, alloc, minDay - 1));
+            // Put the expired day in the grouped path after its directory has been deleted.
+            if (mixedDays) std.mem.swap(Line, &lines[0], &lines[1]);
+            evictStore = store;
+            try store.addLines(racingIo, alloc, lines[0..if (mixedDays) 2 else 1], &tags, encoded, makeStreamID(1, encoded));
+            try testing.expectEqual(1, store.partitions.items.len);
+            try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
+            try store.flush(io, alloc);
+            var arena: std.heap.ArenaAllocator = .init(alloc);
+            defer arena.deinit();
+            const sample = try store.example(io, arena.allocator(), alloc, 1);
+            if (mixedDays) {
+                try testing.expectEqualDeep(.{ @as(u64, minDay) * std.time.ns_per_day, fields[0..], tags[0] }, .{
+                    sample.?.line.timestampNs, sample.?.line.fields.items, sample.?.tag,
+                });
+            } else {
+                try testing.expectEqual(null, sample);
+            }
+        }
+    };
+    try withIngestionStore(testing.allocator, f.check, false);
 }
 
 test "partitionKeyFormat" {
@@ -162,7 +375,8 @@ test "init opens existing partitions, sorts them and sets lru, ignores files in 
     const dummyFile = try Dir.createFileAbsolute(io, dummyFileWriter.buffered(), .{});
     defer dummyFile.close(io);
 
-    const conf = Conf.getConf();
+    var conf = Conf.getConf();
+    conf.app.storeRetentionDays = std.math.maxInt(u16);
     const runtime = try Runtime.init(io, alloc, storePath, conf.app.maxCachePortion);
     defer runtime.deinit(alloc);
 
@@ -384,7 +598,8 @@ test "shutdown timer-driven partition rollback does not wait for its own loop" {
             defer tmp.cleanup();
             const root = try tmp.dir.realPathFileAlloc(io, ".", alloc);
             defer alloc.free(root);
-            const conf = Conf.getConf();
+            var conf = Conf.getConf();
+            conf.app.storeRetentionDays = std.math.maxInt(u16);
             const runtime = try Runtime.init(io, alloc, root, conf.app.maxCachePortion);
             defer runtime.deinit(alloc);
             var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
@@ -459,7 +674,8 @@ test "shutdown initialization rollback keeps shared dependencies alive for opene
             defer tmp.cleanup();
             const root = try tmp.dir.realPathFileAlloc(io, ".", alloc);
             defer alloc.free(root);
-            const conf = Conf.getConf();
+            var conf = Conf.getConf();
+            conf.app.storeRetentionDays = std.math.maxInt(u16);
             const runtime = try Runtime.init(io, alloc, root, conf.app.maxCachePortion);
             defer runtime.deinit(alloc);
             var pathBuf: [std.fs.max_path_bytes]u8 = undefined;
@@ -515,8 +731,9 @@ test "ensurePartition reuses partition, updates lru, and retains only Store owne
     var store = try Store.init(io, alloc, &conf, runtime, layout);
     defer store.deinit(io, alloc);
 
-    const dayOne: u64 = 10;
-    const dayTwo: u64 = 11;
+    const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+    const dayOne: u32 = @intCast(now / std.time.ns_per_day - 1);
+    const dayTwo = dayOne + 1;
 
     try testing.expectEqual(0, store.partitions.items.len);
 
@@ -562,8 +779,10 @@ test "flush doesn't crash overflow when the store has more partitions than reten
     // flush requests every partition through a retentionDays-entry buffer,
     // creating max + 1 partitions makes getPartitions write parts[30],
     // validate it doesn't fail on out of bound
-    for (0..Store.retentionDays + 1) |day| {
-        try store.ensurePartition(io, alloc, @intCast(day));
+    const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
+    const minDay: u32 = @intCast((now - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+    for (0..Store.retentionDays + 1) |offset| {
+        try store.ensurePartition(io, alloc, minDay + @as(u32, @intCast(offset)));
     }
     try testing.expectEqual(31, store.partitions.items.len);
 
@@ -571,10 +790,11 @@ test "flush doesn't crash overflow when the store has more partitions than reten
     try store.flush(io, alloc);
 }
 
+const ingestionStoreCheckFn = fn (Allocator, *Store, u64) anyerror!void;
 // Each invocation owns a fresh store. Keep borrowed configuration and path
 // buffers alive through the callback and teardown; input/query fixtures stay
 // inside the case that needs them.
-fn withIngestionStore(alloc: Allocator, comptime check: fn (Allocator, *Store, u64) anyerror!void, comptime allocationFailures: bool) !void {
+fn withIngestionStore(alloc: Allocator, comptime check: ingestionStoreCheckFn, comptime allocationFailures: bool) !void {
     const io = testing.io;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();

@@ -4,6 +4,7 @@ const Io = std.Io;
 const testing = std.testing;
 const xev = @import("xev");
 const TimerLoop = @import("../xev/TimerLoop.zig");
+const PartitionTasks = @import("../../store/PartitionTasks.zig");
 
 /// Occupies the fixture's single merge worker so every recorder task remains queued.
 pub fn expectQueuedWorkDrained(recorder: anytype, count: usize) !void {
@@ -34,7 +35,7 @@ pub fn expectQueuedWorkDrained(recorder: anytype, count: usize) !void {
     recorder.halt(io);
     try testing.expectEqual(count, recorder.jobs.pending);
     blocker.release.set(io);
-    recorder.drain(io);
+    PartitionTasks.stopRecorder(io, recorder);
     try testing.expectEqual(0, recorder.jobs.pending);
 }
 
@@ -101,16 +102,16 @@ pub fn expectTimerPublicationReserved(recorder: anytype, comptime publish: anyty
     defer {
         paused.release.set(io);
         publication.await(io) catch {};
-        recorder.drain(io);
+        PartitionTasks.stopRecorder(io, recorder);
     }
     paused.entered.waitUncancelable(io);
     const table = recorder.memTables.items[0];
     try testing.expectEqual(2, table.refCounter.load(.acquire));
-    const wake = recorder.taskRegistrations()[0].wake;
+    const wake = PartitionTasks.registrations(recorder)[0].wake;
     try recorder.timerLoop.addWakeHandler(wake.ctx, wake.cb);
     const Drain = struct {
         fn run(owner: @TypeOf(recorder)) void {
-            owner.drain(testing.io);
+            PartitionTasks.stopRecorder(testing.io, owner);
         }
     };
     var draining = try io.concurrent(Drain.run, .{recorder});
@@ -177,7 +178,7 @@ pub fn expectStoppedTimerPublication(recorder: anytype, comptime kind: ArmKind, 
         loop.join();
     }
 
-    const wake = recorder.taskRegistrations()[0].wake;
+    const wake = PartitionTasks.registrations(recorder)[0].wake;
     try loop.addWakeHandler(wake.ctx, wake.cb);
     try loop.addTimer(std.time.ns_per_ms, &gate, DriverGate.tick);
     try loop.start();
@@ -230,8 +231,8 @@ pub fn expectStoppedTimerPublication(recorder: anytype, comptime kind: ArmKind, 
     try testing.expectError(error.Stopped, loop.start());
 
     loop.notify();
-    recorder.drain(io);
-    recorder.drain(io);
+    PartitionTasks.stopRecorder(io, recorder);
+    PartitionTasks.stopRecorder(io, recorder);
     try testing.expectEqual(0, recorder.pendingTableArms.items.len);
 
     if (kind == .shard) try testing.expectEqual(0, recorder.pendingShardArms.items.len);

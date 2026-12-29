@@ -26,6 +26,8 @@ diskStatsMx: Io.Mutex = .init,
 path: []const u8,
 
 // cpus available
+// TODO: in many tests cpus are overrided to specific value,
+// it doesn't seem okey the tests depend on it
 cpus: u16,
 
 pub fn init(io: Io, alloc: Allocator, path: []const u8, maxCachePortition: f64) !*Runtime {

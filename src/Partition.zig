@@ -64,6 +64,8 @@ streamCache: *Cache(void),
 // TODO: worth moving it to Arc object, there are already 4 managed types:
 // partition, cache node, index and data tables
 refCounter: std.atomic.Value(u32) = .init(1),
+toRemove: std.atomic.Value(bool) = .init(false),
+nextEvicted: ?*Partition = null,
 
 /// Partition is a managed resource by a ref counter,
 /// therefore it requires an allocator
@@ -147,16 +149,6 @@ pub fn open(
         .streamCache = streamCache,
     };
 
-    // TODO: currently non active partitions still keep running background tasks,
-    // add a background task to identify non active partitions and stop their loops
-    if (!timerLoop.stopping.load(.acquire)) {
-        // start basic background tasks
-        try indexRecorder.startTasks(io, alloc);
-        try data.startTasks(io, alloc);
-        // collect timer tasks and register them all at once
-        const registrations = indexRecorder.taskRegistrations() ++ data.taskRegistrations();
-        try timerLoop.register(&registrations);
-    }
     return partition;
 }
 
@@ -171,9 +163,6 @@ pub fn release(self: *Partition, io: Io) void {
     if (prev != 1) return;
 
     self.close(io);
-
-    // TODO: deletion of the partition due to retention or eviction policy
-    // read table release implementation as a sample
 }
 
 pub fn shutdown(self: *Partition, io: Io) void {
@@ -200,6 +189,14 @@ pub fn close(
     self.shutdown(io);
     self.index.recorder.deinit(io, alloc);
     self.data.deinit(io, alloc);
+
+    if (self.toRemove.load(.acquire)) {
+        // TODO: replace all the panics to error logs and error return
+        fs.deleteTreeAbsolute(io, self.path) catch |err| {
+            std.debug.panic("failed to delete partition '{s}': {s}", .{ self.path, @errorName(err) });
+        };
+    }
+
     self.* = undefined;
     alloc.destroy(self);
 }

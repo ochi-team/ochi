@@ -416,16 +416,6 @@ pub fn createDir(io: Io, path: []const u8) !void {
     try fs.syncPathAndParentDir(io, path);
 }
 
-pub fn startTasks(self: *DataRecorder, io: Io, alloc: Allocator) !void {
-    for (0..self.concurrency) |_| {
-        try self.startDiskTablesMerge(io, alloc);
-    }
-}
-
-pub fn taskRegistrations(self: *DataRecorder) [1]TimerLoop.Registration {
-    return .{.{ .wake = .{ .ctx = self, .cb = deadlineWakeHandler } }};
-}
-
 pub fn halt(self: *DataRecorder, io: Io) void {
     self.jobs.close(io);
 }
@@ -435,14 +425,12 @@ fn haltAfterFailure(self: *DataRecorder, io: Io, err: anyerror) void {
     self.halt(io);
 }
 
-/// Detaches callbacks, then releases their remaining table references.
-/// Repeatable before destruction; leaves buffered ingestion available for flushing or error cleanup.
-// TODO: make using this API instead of directly managing stopped state in the tests
+/// Joins jobs and releases timer references after the scheduler has removed callbacks.
 pub fn drain(self: *DataRecorder, io: Io) void {
     self.halt(io);
     // join before detaching, otherwise an arm can appear after the barrier
     self.jobs.wait(io);
-    self.timerLoop.detach(io, self, &self.taskCtx, drainTimers);
+    self.timerLoop.assertDetached(self, &self.taskCtx);
     self.releaseTimerReferences(io);
 }
 
@@ -451,18 +439,6 @@ pub fn shutdown(self: *DataRecorder, io: Io, alloc: Allocator) !void {
     try self.flushForce(io, alloc);
     std.debug.assert(self.memTables.items.len == 0);
     for (self.shards) |shard| std.debug.assert(shard.lines.items.len == 0);
-}
-
-fn drainTimers(ctx: *anyopaque, loop: *xev.Loop) bool {
-    const self: *DataRecorder = @ptrCast(@alignCast(ctx));
-    var drained = true;
-    for (self.shards) |*shard| {
-        if (!TimerLoop.cancelTimer(loop, shard.xevTimer, &shard.timerC, &shard.timerCancelC)) drained = false;
-    }
-    for (&self.tableTimerSlots) |*slot| {
-        if (!TimerLoop.cancelTimer(loop, slot.xevTimer, &slot.completion, &slot.cancelCompletion)) drained = false;
-    }
-    return drained;
 }
 
 pub fn flushForce(self: *DataRecorder, io: Io, alloc: Allocator) !void {
@@ -503,7 +479,7 @@ fn releaseTimerReferences(self: *DataRecorder, io: Io) void {
     }
 }
 
-fn deadlineWakeHandler(ctx: *anyopaque, loop: *xev.Loop) void {
+pub fn deadlineWakeHandler(ctx: *anyopaque, loop: *xev.Loop) void {
     const self: *DataRecorder = @ptrCast(@alignCast(ctx));
     if (self.jobs.isClosed(self.taskCtx.io)) return;
 
