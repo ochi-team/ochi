@@ -57,7 +57,7 @@ pub const AppConfig = struct {
     // in order to distributed it evenly
 
     pub fn storeRetentionNs(self: *const AppConfig) u64 {
-        std.debug.assert(self.storeRetentionDays != 1);
+        std.debug.assert(self.storeRetentionDays != 0);
         return std.time.ns_per_day * @as(u64, @intCast(self.storeRetentionDays));
     }
 

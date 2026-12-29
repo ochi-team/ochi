@@ -274,7 +274,7 @@ pub fn shutdown(self: *Store, io: Io) void {
     self.partitionTasks.collectStopped();
     for (self.partitions.items) |partition| {
         std.debug.assert(partition.refCounter.load(.acquire) == 1);
-        self.partitionTasks.stop(partition);
+        self.partitionTasks.stopPartition(partition);
         partition.shutdown(io);
     }
 }
@@ -348,12 +348,17 @@ pub fn evictPartitions(self: *Store, io: Io) void {
 
     assert(std.sort.isSorted(*Partition, self.partitions.items, {}, Partition.lessThan));
 
-    while (self.partitions.items.len > 0 and self.partitions.items[0].day < minDay) {
-        const partition = self.partitions.orderedRemove(0);
-        if (self.lruPartition == partition) self.lruPartition = null;
-        partition.toRemove.store(true, .release);
-        self.partitionTasks.retire(partition);
+    var i: usize = 0;
+    while (i < self.partitions.items.len) {
+        if (self.partitions.items[i].day < minDay) {
+            const partition = self.partitions.swapRemove(i);
+            if (self.lruPartition == partition) self.lruPartition = null;
+            partition.toRemove.store(true, .release);
+            self.partitionTasks.retire(partition);
+        }
+        i += 1;
     }
+    std.sort.pdq(*Partition, self.partitions.items, {}, Partition.lessThan);
 }
 
 fn retentionMinDay(self: *const Store, io: Io) u32 {

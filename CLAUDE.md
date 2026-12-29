@@ -1,6 +1,6 @@
 ## Logging database server
 
-Correctness is very important. 
+Correctness is very important.
 Choose to crash over corrupting data.
 
 Default port is 9014
@@ -143,6 +143,20 @@ try self.garbage.append(alloc, buf);
 ### Arrays
 
 Prefer ArrayList over a raw buffer when the cap is known, but len is unknown:
+
+### fs path
+
+Use raw buffer instead of allocations for fs path dupes:
+
+```zig
+// GOOD
+var expiredPathBuf: [std.fs.max_path_bytes]u8 = undefined;
+@memcpy(expiredPathBuf[0..expired.path.len], expired.path);
+const expiredPath = expiredPathBuf[0..expired.path.len];
+// BAD
+const expiredPath = try alloc.dupe(u8, expired.path);
+defer alloc.free(expiredPath);
+```
 
 ```zig
 // GOOD
