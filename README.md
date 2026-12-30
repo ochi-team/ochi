@@ -8,6 +8,10 @@
   <sub><i>Ochi (pronounced oh-chee) translates to "Eyes" in various Slavic languages.</i></sub>
 </p>
 
+<p align="center">
+  <img src="demo.png" alt="Ochi Demo" />
+</p>
+
 ## Introduction
 
 We are creating a more efficient alternative for storing logs.
@@ -50,12 +54,14 @@ https://ochi.dev/docs/guides/installation/
 - [ ] GDPR compliance
 
 ## Goals
+
 - support aarch64 and x86_64 as Tier 1
 - support Windows and POSIX systems for development
 - support only Linux for production workloads (community is free to do whatever)
 - better core over features
 
 ## Non goals
+
 - support every OS
 - "feature completeness"
 
@@ -63,12 +69,13 @@ https://ochi.dev/docs/guides/installation/
 
 Ochi is being actively developed by a small team of engineers (team of 1).
 
-Open an issue before submitting a PR. 
+Open an issue before submitting a PR.
 Although bug fixes are exceptions, but they must be provided with a test to demonstrate a bug.
 
 Optimization improvements are welcome, but must be accompanied by a benchmark.
 
 Before submitting a PR, make sure the tests pass:
+
 ```bash
 # for short iterations
 zig build test
@@ -89,6 +96,7 @@ For all questions, major changes, suggestions, notes, feel free to reach out to 
 5. You can generate a test that is able to crash the system, however if the test crashes itself, not the system, it's defined as a slop, read point 3.
 
 ## Code style
+
 - a good inner function comment describes why, not what
 - a good outer function comment (doc string) describes what
 - explicit is better than implicit

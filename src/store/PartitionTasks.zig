@@ -104,9 +104,8 @@ fn collect(self: *PartitionTasks, stopped: bool) void {
     }
 }
 
-// TODO: Before adding another background owner, share the stop protocol with
-// stop(): close all owners, finish publishers, then detach callbacks. Keep the
-// blocking and polling paths consistent. Test both with a publisher still running.
+// TODO: Before adding another background owner, share stop() call.
+// Blocking shutdown and polling retirement implement the same sequence differently.
 fn pollStop(self: *PartitionTasks, partition: *Partition) bool {
     const index = partition.index.recorder;
     const data = partition.data;
