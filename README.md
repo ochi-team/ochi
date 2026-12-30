@@ -5,6 +5,10 @@
 </p>
 
 <p align="center">
+  <a href="https://app.codspeed.io/ochi-team/ochi?utm_source=badge"><img src="https://img.shields.io/endpoint?url=https://codspeed.io/badge.json" alt="CodSpeed"/></a>
+</p>
+
+<p align="center">
   <sub><i>Ochi (pronounced oh-chee) translates to "Eyes" in various Slavic languages.</i></sub>
 </p>
 
@@ -76,6 +80,17 @@ zig build test
 zig build test -Dtest-filter="flushForce clears merge flags"
 # or full run
 zig build test -Dallocation-failures=true
+```
+
+Benchmarks live in `src/bench/` and run on every PR with [CodSpeed](https://app.codspeed.io/ochi-team/ochi).
+They need the `bench/instrument-hooks` submodule:
+```bash
+git submodule update --init bench/instrument-hooks
+# print local timings, args filter benchmarks by name
+zig build bench -Doptimize=ReleaseSafe -- BlockQuery
+# same build and run as CI, needs the codspeed CLI
+zig build bbench -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-gnu -Dcpu=baseline
+codspeed run -m simulation -- ./zig-out/bin/bench
 ```
 
 For all questions, major changes, suggestions, notes, feel free to reach out to the team on [Discord](https://discord.gg/AsCKpCNp5c).

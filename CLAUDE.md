@@ -35,6 +35,7 @@ A comment explains why the code does something. A comment on a function or field
 - **Run**: `zig build run`
 - **Test all**: `zig build test`
 - **Test single**: `zig build test -Dtest-filter="SIGTERM"` (use substring from test name)
+- **Bench**: `zig build bench -Doptimize=ReleaseSafe -- BlockQuery` (args filter by name, needs `git submodule update --init bench/instrument-hooks`)
 
 ## Code Style
 

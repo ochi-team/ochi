@@ -1,7 +1,7 @@
 const std = @import("std");
 const options = @import("options.zig");
 
-pub const Id = enum { ochi, scooby, sack };
+pub const Id = enum { ochi, scooby, sack, bench };
 
 pub const RootOptions = struct {
     version: []const u8,
