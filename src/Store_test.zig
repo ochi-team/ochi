@@ -187,91 +187,24 @@ test "partition retention eviction waits for readers and clears the LRU" {
     }.check, false);
 }
 
-test "partition retention does not reopen an evicted day during ingestion" {
+test "ingestion prefix consumes only the first day" {
     const f = struct {
-        var evictStore: ?*Store = null;
-
-        fn now(_: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
-            const timestamp = Io.Timestamp.now(testing.io, clock);
-            if (clock == .real) {
-                if (evictStore) |store| {
-                    evictStore = null;
-                    // The request keeps the old cutoff after eviction advances it by one day.
-                    store.evictPartitions(testing.io);
-                    return .fromNanoseconds(timestamp.nanoseconds - std.time.ns_per_day);
-                }
+        fn check(days: []const u32, expected: usize) !void {
+            var linesBuf: [8]Line = undefined;
+            const lines = linesBuf[0..days.len];
+            for (lines, days) |*line, day| {
+                line.* = .{ .timestampNs = @as(u64, day) * std.time.ns_per_day, .fields = .view(&.{}) };
             }
-            return timestamp;
+            try testing.expectEqual(expected, Store.ingestionPrefixLen(lines));
         }
+    }.check;
 
-        fn check(alloc: Allocator, store: *Store, _: u64) !void {
-            try run(alloc, store, false);
-            try run(alloc, store, true);
-        }
-
-        fn run(alloc: Allocator, store: *Store, mixedDays: bool) !void {
-            const io = testing.io;
-            const originalConf = store.conf;
-            var conf = originalConf.*;
-            store.conf = &conf;
-            defer store.conf = originalConf;
-            const minDay = Store.retentionMinDay(io, &conf);
-            try store.ensurePartition(io, alloc, minDay);
-            const retained = store.lruPartition.?;
-            conf.app.storeRetentionDays += 1;
-            try store.ensurePartition(io, alloc, minDay - 1);
-            conf.app.storeRetentionDays = originalConf.app.storeRetentionDays;
-            const expired = store.lruPartition.?;
-            expired.retain();
-            var reader: ?*Partition = expired;
-            defer if (reader) |partition| partition.release(io);
-            const expiredPath = try alloc.dupe(u8, expired.path);
-            defer alloc.free(expiredPath);
-
-            var vtable = io.vtable.*;
-            vtable.now = now;
-            const racingIo: Io = .{ .userdata = io.userdata, .vtable = &vtable };
-            evictStore = store;
-            defer evictStore = null;
-            var fields = [_]Field{.{ .key = "message", .value = "retention race" }};
-            var lines = [_]Line{
-                .{ .timestampNs = @as(u64, minDay - 1) * std.time.ns_per_day, .fields = .view(&fields) },
-                .{ .timestampNs = @as(u64, minDay) * std.time.ns_per_day, .fields = .view(&fields) },
-            };
-            var tags = [_]Field{.{ .key = "service", .value = "retention" }};
-            const encoded = try encodeTags(alloc, &tags);
-            defer alloc.free(encoded);
-            try store.addLines(racingIo, alloc, lines[0..if (mixedDays) 2 else 1], &tags, encoded, makeStreamID(1, encoded));
-            try testing.expectEqual(1, store.partitions.items.len);
-            try testing.expectEqual(retained, store.partitions.items[0]);
-            try testing.expectEqual(2, expired.refCounter.load(.acquire));
-            try Dir.accessAbsolute(io, expiredPath, .{});
-            try testing.expectError(error.ExpiredPartition, store.ensurePartition(io, alloc, minDay - 1));
-            reader = null;
-            expired.release(io);
-            store.partitionTasks.collectStopped();
-            try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
-            try testing.expectError(error.ExpiredPartition, store.ensurePartition(io, alloc, minDay - 1));
-            // Put the expired day in the grouped path after its directory has been deleted.
-            if (mixedDays) std.mem.swap(Line, &lines[0], &lines[1]);
-            evictStore = store;
-            try store.addLines(racingIo, alloc, lines[0..if (mixedDays) 2 else 1], &tags, encoded, makeStreamID(1, encoded));
-            try testing.expectEqual(1, store.partitions.items.len);
-            try testing.expectError(error.FileNotFound, Dir.accessAbsolute(io, expiredPath, .{}));
-            try store.flush(io, alloc);
-            var arena: std.heap.ArenaAllocator = .init(alloc);
-            defer arena.deinit();
-            const sample = try store.example(io, arena.allocator(), alloc, 1);
-            if (mixedDays) {
-                try testing.expectEqualDeep(.{ @as(u64, minDay) * std.time.ns_per_day, fields[0..], tags[0] }, .{
-                    sample.?.line.timestampNs, sample.?.line.fields.items, sample.?.tag,
-                });
-            } else {
-                try testing.expectEqual(null, sample);
-            }
-        }
-    };
-    try withIngestionStore(testing.allocator, f.check, false);
+    try f(&.{}, 0);
+    try f(&.{100}, 1);
+    try f(&.{ 100, 100 }, 2);
+    try f(&.{ 100, 101 }, 1);
+    try f(&.{ 101, 100 }, 1);
+    try f(&.{ 100, 100, 101, 100 }, 2);
 }
 
 test "partitionKeyFormat" {

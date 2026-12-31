@@ -492,17 +492,14 @@ pub fn addLines(
     const maxDay = (nowNs + std.time.ns_per_day) / std.time.ns_per_day;
 
     var idx: usize = 0;
-    // Hot path if all Lines belong to the same Partition
+    // hot path if all Lines belong to the same Partition,
+    // it doesn't continue looping over the windows of the incoming data
+    // because the input lines is not guaranteed to be sorted,
+    // so at ~ 00:00 UTC there could be bunch of mixed partitions destinatations
     hotpath: {
         const firstDay: u32 = @intCast(lines[0].timestampNs / std.time.ns_per_day);
         if (firstDay < minDay or firstDay > maxDay) break :hotpath;
-        //skip first element
-        idx = 1;
-
-        while (idx < lines.len) : (idx += 1) {
-            const day: u32 = @intCast(lines[idx].timestampNs / std.time.ns_per_day);
-            if (day != firstDay) break;
-        }
+        idx = ingestionPrefixLen(lines);
         const partition = blk: {
             self.partitionsMx.lockUncancelable(io);
             defer self.partitionsMx.unlock(io);
@@ -591,6 +588,17 @@ pub fn addLines(
 
         try partition.addLines(io, allocator, it.value_ptr.*, tags, encodedTags, sid, self.indexMemBlocksCache, self.lookupPool);
     }
+}
+
+pub fn ingestionPrefixLen(lines: []const Line) usize {
+    if (lines.len == 0) return 0;
+    const firstDay = lines[0].timestampNs / std.time.ns_per_day;
+
+    var len: usize = 1;
+    while (len < lines.len) : (len += 1) {
+        if (lines[len].timestampNs / std.time.ns_per_day != firstDay) break;
+    }
+    return len;
 }
 
 fn getPartitions(self: *Store, io: Io, minDay: u32, maxDay: u32, parts: []*Partition) []*Partition {
@@ -787,7 +795,7 @@ fn getPartition(self: *Store, io: Io, alloc: Allocator, day: u32) !*Partition {
 
     // Eviction can advance the cutoff after ingestion checks its timestamps.
     // Check under partitionsMx before opening a directory that may still be retiring.
-    if (day < retentionMinDay(io, self.conf)) return error.ExpiredPartition;
+    try validatePartitionDay(day, retentionMinDay(io, self.conf));
 
     var partitionKey: [8]u8 = undefined;
     const partitionKeySlice = try partitionKeyBuf(io, &partitionKey, day);
@@ -819,6 +827,10 @@ fn getPartition(self: *Store, io: Io, alloc: Allocator, day: u32) !*Partition {
 
     self.lruPartition = part;
     return part;
+}
+
+pub fn validatePartitionDay(day: u32, minDay: u32) error{ExpiredPartition}!void {
+    if (day < minDay) return error.ExpiredPartition;
 }
 
 fn getPartitionOrLru(self: *Store, io: Io, alloc: Allocator, day: u32) !*Partition {
