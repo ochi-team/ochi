@@ -125,8 +125,7 @@ test "partition retention removes expired directories on startup" {
             const layout = try Layout.make(io, path, &pathBuf);
             defer layout.partitionsDir.close(io);
 
-            const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
-            const minDay: u32 = @intCast((now - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            const minDay = Store.retentionMinDay(io, &conf);
             var expiredKey: [8]u8 = undefined;
             _ = try Store.partitionKeyBuf(io, &expiredKey, minDay - 1);
             // an expired directory does not create directories
@@ -155,8 +154,7 @@ test "partition retention eviction waits for readers and clears the LRU" {
     try withIngestionStore(testing.allocator, struct {
         fn check(alloc: Allocator, store: *Store, _: u64) !void {
             const io = testing.io;
-            const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
-            const minDay: u32 = @intCast((now - store.conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            const minDay = Store.retentionMinDay(io, store.conf);
             const originalConf = store.conf;
             var conf = originalConf.*;
             store.conf = &conf;
@@ -217,8 +215,7 @@ test "partition retention does not reopen an evicted day during ingestion" {
             var conf = originalConf.*;
             store.conf = &conf;
             defer store.conf = originalConf;
-            const timestamp: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
-            const minDay: u32 = @intCast((timestamp - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+            const minDay = Store.retentionMinDay(io, &conf);
             try store.ensurePartition(io, alloc, minDay);
             const retained = store.lruPartition.?;
             conf.app.storeRetentionDays += 1;
@@ -731,8 +728,7 @@ test "ensurePartition reuses partition, updates lru, and retains only Store owne
     var store = try Store.init(io, alloc, &conf, runtime, layout);
     defer store.deinit(io, alloc);
 
-    const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
-    const dayOne: u32 = @intCast(now / std.time.ns_per_day - 1);
+    const dayOne = Store.retentionMinDay(io, &conf);
     const dayTwo = dayOne + 1;
 
     try testing.expectEqual(0, store.partitions.items.len);
@@ -779,8 +775,7 @@ test "flush doesn't crash overflow when the store has more partitions than reten
     // flush requests every partition through a retentionDays-entry buffer,
     // creating max + 1 partitions makes getPartitions write parts[30],
     // validate it doesn't fail on out of bound
-    const now: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
-    const minDay: u32 = @intCast((now - conf.app.storeRetentionNs()) / std.time.ns_per_day);
+    const minDay = Store.retentionMinDay(io, &conf);
     for (0..Store.retentionDays + 1) |offset| {
         try store.ensurePartition(io, alloc, minDay + @as(u32, @intCast(offset)));
     }

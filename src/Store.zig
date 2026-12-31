@@ -205,7 +205,7 @@ pub fn init(io: Io, alloc: Allocator, conf: *const Conf, runtime: *Runtime, layo
 
 fn setupPartitions(self: *Store, io: Io, alloc: Allocator, layout: Layout) !void {
     // TODO: try making it parallel to speed up start up time
-    const minDay = self.retentionMinDay(io);
+    const minDay = retentionMinDay(io, self.conf);
     var it = layout.partitionsDir.iterate();
     // TODO: ban while loops via linter and set explicit loops
     while (try it.next(io)) |entry| {
@@ -342,7 +342,7 @@ pub fn evictPartitions(self: *Store, io: Io) void {
     if (!self.operations.add(io)) return;
     defer self.operations.done(io);
 
-    const minDay = self.retentionMinDay(io);
+    const minDay = retentionMinDay(io, self.conf);
     self.partitionsMx.lockUncancelable(io);
     defer self.partitionsMx.unlock(io);
 
@@ -361,9 +361,10 @@ pub fn evictPartitions(self: *Store, io: Io) void {
     std.sort.pdq(*Partition, self.partitions.items, {}, Partition.lessThan);
 }
 
-fn retentionMinDay(self: *const Store, io: Io) u32 {
+/// Returns the first day within the configured retention period.
+pub fn retentionMinDay(io: Io, conf: *const Conf) u32 {
     const nowNs: u64 = @intCast(Io.Timestamp.now(io, .real).nanoseconds);
-    return @intCast((nowNs -| self.conf.app.storeRetentionNs()) / std.time.ns_per_day);
+    return @intCast((nowNs -| conf.app.storeRetentionNs()) / std.time.ns_per_day);
 }
 
 fn writeStoreMeter(self: *Store, io: Io, alloc: Allocator) void {
@@ -786,7 +787,7 @@ fn getPartition(self: *Store, io: Io, alloc: Allocator, day: u32) !*Partition {
 
     // Eviction can advance the cutoff after ingestion checks its timestamps.
     // Check under partitionsMx before opening a directory that may still be retiring.
-    if (day < self.retentionMinDay(io)) return error.ExpiredPartition;
+    if (day < retentionMinDay(io, self.conf)) return error.ExpiredPartition;
 
     var partitionKey: [8]u8 = undefined;
     const partitionKeySlice = try partitionKeyBuf(io, &partitionKey, day);
