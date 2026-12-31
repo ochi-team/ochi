@@ -112,8 +112,8 @@ fn countDiskItemsInRecorder(recorder: *IndexRecorder) u64 {
 
 fn startTasks(self: *IndexRecorder, io: Io, alloc: Allocator) !void {
     if (self.timerLoop.stopping.load(.acquire)) return;
-    try PartitionTasks.startRecorder(io, alloc, self);
-    const registrations = PartitionTasks.registrations(self);
+    try self.startRecorder(io, alloc);
+    const registrations = self.registrations();
     try self.timerLoop.register(&registrations);
 }
 

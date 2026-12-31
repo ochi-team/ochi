@@ -37,6 +37,9 @@ const Consts = @import("../../Consts.zig");
 
 const amountOfTablesToMerge = @import("../../Consts.zig").amountOfTablesToMerge;
 
+const cacheInvalidationIntervalNs = 5 * std.time.ns_per_s;
+const memBlockFlushIntervalNs = std.time.ns_per_s;
+
 const blocksInMemTable = 16;
 
 const maxMemTables = 16;
@@ -216,6 +219,18 @@ pub fn init(
 pub fn createDir(io: Io, path: []const u8) !void {
     try fs.createDirAssert(io, path);
     try fs.syncPathAndParentDir(io, path);
+}
+
+pub fn startRecorder(self: *IndexRecorder, io: Io, alloc: Allocator) !void {
+    for (0..self.concurrency) |_| try self.startDiskTablesMerge(io, alloc);
+}
+
+pub fn registrations(self: *IndexRecorder) [3]TimerLoop.Registration {
+    return .{
+        .{ .wake = .{ .ctx = self, .cb = deadlineWakeHandler } },
+        .{ .timer = .{ .intervalNs = memBlockFlushIntervalNs, .ctx = &self.taskCtx, .tick = memBlockFlusherTick } },
+        .{ .timer = .{ .intervalNs = cacheInvalidationIntervalNs, .ctx = &self.taskCtx, .tick = cacheInvalidationTick } },
+    };
 }
 
 pub fn halt(self: *IndexRecorder, io: Io) void {

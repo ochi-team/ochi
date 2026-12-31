@@ -36,21 +36,19 @@ https://ochi.dev/docs/guides/installation/
 
 ## Roadmap
 
-- [x] store persists the data, working simple API queries
 - [x] Grafana datasource available
 - [x] home made query language
-- [x] installation scripts
-- [x] Ochi starts emitting logs to itself, [dogfooding](https://en.wikipedia.org/wiki/Eating_your_own_dog_food) Ochi
 - [x] Home made UI
 - [ ] Disk snapshots and recovery
 - [ ] Replication to a secondary mount
 - [ ] aarch64 release target
 - [ ] full support of Loki ingestion protocol (snappy, zstd, protobuf encoding, etc.)
-- [ ] docker-compose with configured datasource to grafana
 - [ ] OTEL collector API support
 - [ ] configuration support
 - [ ] windows devevlopment support
 - [ ] cost analysis
+- [ ] facets filters
+- [ ] tags/service discovery
 - [ ] GDPR compliance
 
 ## Goals
@@ -59,11 +57,6 @@ https://ochi.dev/docs/guides/installation/
 - support Windows and POSIX systems for development
 - support only Linux for production workloads (community is free to do whatever)
 - better core over features
-
-## Non goals
-
-- support every OS
-- "feature completeness"
 
 ## Contributing
 
@@ -106,3 +99,5 @@ For all questions, major changes, suggestions, notes, feel free to reach out to 
 - pure functions are welcome
 - allocations first, mutating after
 - any state flags make the system error prone, avoid them
+- everything is a batch
+- everything is a stream

@@ -107,7 +107,7 @@ pub fn expectTimerPublicationReserved(recorder: anytype, comptime publish: anyty
     paused.entered.waitUncancelable(io);
     const table = recorder.memTables.items[0];
     try testing.expectEqual(2, table.refCounter.load(.acquire));
-    const wake = PartitionTasks.registrations(recorder)[0].wake;
+    const wake = recorder.registrations()[0].wake;
     try recorder.timerLoop.addWakeHandler(wake.ctx, wake.cb);
     const Drain = struct {
         fn run(owner: @TypeOf(recorder)) void {
@@ -178,7 +178,7 @@ pub fn expectStoppedTimerPublication(recorder: anytype, comptime kind: ArmKind, 
         loop.join();
     }
 
-    const wake = PartitionTasks.registrations(recorder)[0].wake;
+    const wake = recorder.registrations()[0].wake;
     try loop.addWakeHandler(wake.ctx, wake.cb);
     try loop.addTimer(std.time.ns_per_ms, &gate, DriverGate.tick);
     try loop.start();

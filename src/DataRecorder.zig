@@ -416,6 +416,14 @@ pub fn createDir(io: Io, path: []const u8) !void {
     try fs.syncPathAndParentDir(io, path);
 }
 
+pub fn startRecorder(self: *DataRecorder, io: Io, alloc: Allocator) !void {
+    for (0..self.concurrency) |_| try self.startDiskTablesMerge(io, alloc);
+}
+
+pub fn registrations(self: *DataRecorder) [1]TimerLoop.Registration {
+    return .{.{ .wake = .{ .ctx = self, .cb = deadlineWakeHandler } }};
+}
+
 pub fn halt(self: *DataRecorder, io: Io) void {
     self.jobs.close(io);
 }

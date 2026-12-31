@@ -15,8 +15,6 @@ const PartitionTasks = @This();
 // before replacing polling; notifications must not lose the coordinator's reference.
 // Retry retirement without waiting for the next retention check.
 const retirementIntervalNs = 100 * std.time.ns_per_ms;
-const cacheInvalidationIntervalNs = 5 * std.time.ns_per_s;
-const indexMemBlockFlushInterIntervalNs = std.time.ns_per_s;
 
 io: Io,
 timerLoop: *TimerLoop,
@@ -37,9 +35,9 @@ pub fn start(self: *PartitionTasks, alloc: Allocator, partition: *Partition) !vo
     // TODO: audit the recorders don't run any task when no data ingestion is expected,
     // yesterday partition is in the loop, but doesn't run anything
 
-    try startRecorder(self.io, alloc, partition.index.recorder);
-    try startRecorder(self.io, alloc, partition.data);
-    const tasks = registrations(partition.index.recorder) ++ registrations(partition.data);
+    try partition.index.recorder.startRecorder(self.io, alloc);
+    try partition.data.startRecorder(self.io, alloc);
+    const tasks = partition.index.recorder.registrations() ++ partition.data.registrations();
     try self.timerLoop.register(&tasks);
 }
 
@@ -124,29 +122,6 @@ fn jobsFinished(io: Io, recorder: anytype) bool {
     recorder.jobs.mx.lockUncancelable(io);
     defer recorder.jobs.mx.unlock(io);
     return recorder.jobs.pending == 0;
-}
-
-pub fn startRecorder(io: Io, alloc: Allocator, recorder: anytype) !void {
-    // disk tables merge task is different,
-    // it doesn't run infinitely, but runs a few merge cycles to process left overs
-    // from the previous launches
-    for (0..recorder.concurrency) |_| try recorder.startDiskTablesMerge(io, alloc);
-}
-
-pub fn registrations(recorder: anytype) Registrations(@TypeOf(recorder)) {
-    if (@TypeOf(recorder) == *DataRecorder) {
-        return .{.{ .wake = .{ .ctx = recorder, .cb = DataRecorder.deadlineWakeHandler } }};
-    }
-    return .{
-        .{ .wake = .{ .ctx = recorder, .cb = IndexRecorder.deadlineWakeHandler } },
-        .{ .timer = .{ .intervalNs = indexMemBlockFlushInterIntervalNs, .ctx = &recorder.taskCtx, .tick = IndexRecorder.memBlockFlusherTick } },
-        .{ .timer = .{ .intervalNs = cacheInvalidationIntervalNs, .ctx = &recorder.taskCtx, .tick = IndexRecorder.cacheInvalidationTick } },
-    };
-}
-
-fn Registrations(comptime Recorder: type) type {
-    std.debug.assert(Recorder == *DataRecorder or Recorder == *IndexRecorder);
-    return [if (Recorder == *DataRecorder) 1 else 3]TimerLoop.Registration;
 }
 
 pub fn stopRecorder(io: Io, recorder: anytype) void {
