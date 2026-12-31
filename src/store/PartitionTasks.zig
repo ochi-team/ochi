@@ -14,7 +14,7 @@ const PartitionTasks = @This();
 // from the last reader and job completion. Measure CPU use and reclamation delay
 // before replacing polling; notifications must not lose the coordinator's reference.
 // Retry retirement without waiting for the next retention check.
-const retirementIntervalNs = 100 * std.time.ns_per_ms;
+const retirementIntervalNs = 5 * std.time.ns_per_s;
 
 io: Io,
 timerLoop: *TimerLoop,
@@ -42,8 +42,6 @@ pub fn start(self: *PartitionTasks, alloc: Allocator, partition: *Partition) !vo
 }
 
 pub fn stopPartition(self: *PartitionTasks, partition: *Partition) void {
-    partition.index.recorder.halt(self.io);
-    partition.data.halt(self.io);
     stopRecorder(self.io, partition.index.recorder);
     stopRecorder(self.io, partition.data);
 }

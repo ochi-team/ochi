@@ -180,6 +180,10 @@ pub fn shutdown(self: *Partition, io: Io) void {
     };
 }
 
+// there are 2 ways how partition dies:
+// 1. retirement lifecycle, all the users release its reference, scheduler takes a partition,
+// stops it, release storing in advance toRemove=true, it deletes the partition and its data.
+// 2. on shutdown, it simply releases the last reference and closes the data.
 pub fn close(
     self: *Partition,
     io: Io,

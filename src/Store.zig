@@ -120,7 +120,7 @@ comptime {
 
 const diskUsageSampleIntervalNs = 20 * std.time.ns_per_s;
 const cacheCleanIntervalNs = 30 * std.time.ns_per_s;
-const retentionCheckIntervalNs = std.time.ns_per_min;
+const retentionCheckIntervalNs = 5 * std.time.ns_per_min;
 
 const TaskCtx = struct {
     store: *Store,
@@ -270,9 +270,11 @@ pub fn shutdown(self: *Store, io: Io) void {
     self.operations.wait(io);
     self.stopped.stop(io);
 
-    // expect timers stopped
+    // stop retired partitions
     self.partitionTasks.collectStopped();
+    // stop live partitions
     for (self.partitions.items) |partition| {
+        // the last reference cleaned by deinit
         std.debug.assert(partition.refCounter.load(.acquire) == 1);
         self.partitionTasks.stopPartition(partition);
         partition.shutdown(io);
