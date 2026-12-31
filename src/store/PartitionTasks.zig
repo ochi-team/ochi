@@ -112,19 +112,11 @@ fn pollStop(self: *PartitionTasks, partition: *Partition) bool {
     const data = partition.data;
     index.halt(self.io);
     data.halt(self.io);
-    if (!jobsFinished(self.io, index) or !jobsFinished(self.io, data)) return false;
+    if (!index.isIdle(self.io) or !data.isIdle(self.io)) return false;
 
     const indexDetached = self.timerLoop.pollDetach(index, &index.taskCtx, CancelTimers(*IndexRecorder).run);
     const dataDetached = self.timerLoop.pollDetach(data, &data.taskCtx, CancelTimers(*DataRecorder).run);
     return indexDetached and dataDetached;
-}
-
-// TODO: Add a locked Countdown.isIdle() query so changes to job accounting do
-// not require this coordinator to know its mutex and counter representation.
-fn jobsFinished(io: Io, recorder: anytype) bool {
-    recorder.jobs.mx.lockUncancelable(io);
-    defer recorder.jobs.mx.unlock(io);
-    return recorder.jobs.pending == 0;
 }
 
 pub fn stopRecorder(io: Io, recorder: anytype) void {

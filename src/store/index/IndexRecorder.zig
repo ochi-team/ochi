@@ -237,6 +237,10 @@ pub fn halt(self: *IndexRecorder, io: Io) void {
     self.jobs.close(io);
 }
 
+pub fn isIdle(self: *const IndexRecorder, io: Io) bool {
+    return self.jobs.isIdle(io);
+}
+
 fn haltAfterFailure(self: *IndexRecorder, io: Io, err: anyerror) void {
     self.failure.record(err);
     self.halt(io);

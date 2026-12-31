@@ -428,6 +428,10 @@ pub fn halt(self: *DataRecorder, io: Io) void {
     self.jobs.close(io);
 }
 
+pub fn isIdle(self: *const DataRecorder, io: Io) bool {
+    return self.jobs.isIdle(io);
+}
+
 fn haltAfterFailure(self: *DataRecorder, io: Io, err: anyerror) void {
     self.failure.record(err);
     self.halt(io);

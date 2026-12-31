@@ -34,6 +34,12 @@ pub fn isClosed(self: *const Countdown, io: Io) bool {
     return self.closed.isSet();
 }
 
+pub fn isIdle(self: *const Countdown, io: Io) bool {
+    self.mx.lockUncancelable(io);
+    defer self.mx.unlock(io);
+    return self.pending == 0;
+}
+
 pub fn done(self: *Countdown, io: Io) void {
     self.mx.lockUncancelable(io);
     defer self.mx.unlock(io);
