@@ -48,6 +48,9 @@ pub fn stopPartition(self: *PartitionTasks, partition: *Partition) void {
     stopRecorder(self.io, partition.data);
 }
 
+// retire is a scheduled release of a partition.
+// it polls til the it has refCounter == 1,
+// then stops the tasks (recorders) and releases partition
 pub fn retire(self: *PartitionTasks, partition: *Partition) void {
     self.retiredMx.lockUncancelable(self.io);
     defer self.retiredMx.unlock(self.io);
@@ -86,8 +89,10 @@ fn collect(self: *PartitionTasks, stopped: bool) void {
         }
 
         if (stopped) {
+            // shutdown branch
             self.stopPartition(partition);
         } else if (!self.pollStop(partition)) {
+            // polled a partition for eviction
             link = &partition.nextEvicted;
             continue;
         }

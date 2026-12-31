@@ -504,7 +504,7 @@ pub fn addLines(
             self.partitionsMx.lockUncancelable(io);
             defer self.partitionsMx.unlock(io);
 
-            // up to idx lines are not stored, skip them all since the partition is expired
+            // Retention can advance after the ingestion check, before this lock.
             break :blk self.getPartitionOrLru(io, allocator, firstDay) catch |err| switch (err) {
                 error.ExpiredPartition => {
                     Logger.log(
@@ -572,6 +572,7 @@ pub fn addLines(
             self.partitionsMx.lockUncancelable(io);
             defer self.partitionsMx.unlock(io);
 
+            // Retention can advance after the ingestion check, before this lock.
             break :blk self.getPartitionOrLru(io, allocator, day) catch |err| switch (err) {
                 error.ExpiredPartition => {
                     Logger.log(
@@ -793,8 +794,8 @@ fn getPartition(self: *Store, io: Io, alloc: Allocator, day: u32) !*Partition {
         return part;
     }
 
-    // Eviction can advance the cutoff after ingestion checks its timestamps.
-    // Check under partitionsMx before opening a directory that may still be retiring.
+    // This day may have expired since ingestion checked it.
+    // Check again while holding partitionsMx to avoid reopening a partition being deleted.
     try validatePartitionDay(day, retentionMinDay(io, self.conf));
 
     var partitionKey: [8]u8 = undefined;
