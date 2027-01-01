@@ -4,7 +4,6 @@ const Io = std.Io;
 const testing = std.testing;
 const xev = @import("xev");
 const TimerLoop = @import("../xev/TimerLoop.zig");
-const PartitionTasks = @import("../../store/PartitionTasks.zig");
 
 /// Occupies the fixture's single merge worker so every recorder task remains queued.
 pub fn expectQueuedWorkDrained(recorder: anytype, count: usize) !void {
@@ -35,7 +34,7 @@ pub fn expectQueuedWorkDrained(recorder: anytype, count: usize) !void {
     recorder.halt(io);
     try testing.expectEqual(count, recorder.jobs.pending);
     blocker.release.set(io);
-    PartitionTasks.stopRecorder(io, recorder);
+    recorder.drain(io);
     try testing.expectEqual(0, recorder.jobs.pending);
 }
 
@@ -102,7 +101,7 @@ pub fn expectTimerPublicationReserved(recorder: anytype, comptime publish: anyty
     defer {
         paused.release.set(io);
         publication.await(io) catch {};
-        PartitionTasks.stopRecorder(io, recorder);
+        recorder.drain(io);
     }
     paused.entered.waitUncancelable(io);
     const table = recorder.memTables.items[0];
@@ -111,7 +110,7 @@ pub fn expectTimerPublicationReserved(recorder: anytype, comptime publish: anyty
     try recorder.timerLoop.addWakeHandler(wake.ctx, wake.cb);
     const Drain = struct {
         fn run(owner: @TypeOf(recorder)) void {
-            PartitionTasks.stopRecorder(testing.io, owner);
+            owner.drain(testing.io);
         }
     };
     var draining = try io.concurrent(Drain.run, .{recorder});
@@ -231,8 +230,8 @@ pub fn expectStoppedTimerPublication(recorder: anytype, comptime kind: ArmKind, 
     try testing.expectError(error.Stopped, loop.start());
 
     loop.notify();
-    PartitionTasks.stopRecorder(io, recorder);
-    PartitionTasks.stopRecorder(io, recorder);
+    recorder.drain(io);
+    recorder.drain(io);
     try testing.expectEqual(0, recorder.pendingTableArms.items.len);
 
     if (kind == .shard) try testing.expectEqual(0, recorder.pendingShardArms.items.len);

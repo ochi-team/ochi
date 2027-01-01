@@ -1,11 +1,8 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const xev = @import("xev");
 
 const Partition = @import("../Partition.zig");
-const IndexRecorder = @import("index/IndexRecorder.zig");
-const DataRecorder = @import("../DataRecorder.zig");
 const TimerLoop = @import("../stds/xev/TimerLoop.zig");
 
 const PartitionTasks = @This();
@@ -42,8 +39,8 @@ pub fn start(self: *PartitionTasks, alloc: Allocator, partition: *Partition) !vo
 }
 
 pub fn stopPartition(self: *PartitionTasks, partition: *Partition) void {
-    stopRecorder(self.io, partition.index.recorder);
-    stopRecorder(self.io, partition.data);
+    partition.index.recorder.drain(self.io);
+    partition.data.drain(self.io);
 }
 
 // retire is a scheduled release of a partition.
@@ -105,44 +102,12 @@ fn collect(self: *PartitionTasks, stopped: bool) void {
     }
 }
 
-// TODO: Before adding another background owner, share stop() call.
-// Blocking shutdown and polling retirement implement the same sequence differently.
 fn pollStop(self: *PartitionTasks, partition: *Partition) bool {
     const index = partition.index.recorder;
     const data = partition.data;
     index.halt(self.io);
     data.halt(self.io);
-    if (!index.isIdle(self.io) or !data.isIdle(self.io)) return false;
-
-    const indexDetached = self.timerLoop.pollDetach(index, &index.taskCtx, CancelTimers(*IndexRecorder).run);
-    const dataDetached = self.timerLoop.pollDetach(data, &data.taskCtx, CancelTimers(*DataRecorder).run);
-    return indexDetached and dataDetached;
-}
-
-pub fn stopRecorder(io: Io, recorder: anytype) void {
-    recorder.halt(io);
-    recorder.jobs.wait(io);
-    recorder.timerLoop.detach(io, recorder, &recorder.taskCtx, CancelTimers(@TypeOf(recorder)).run);
-    recorder.drain(io);
-}
-
-// TODO: Before adding another recorder timer type, move timer cancellation into
-// each recorder. Keep timer storage and its cancellation together so a new timer
-// cannot be omitted here. Test that all completions are dead before destruction.
-fn CancelTimers(comptime Recorder: type) type {
-    return struct {
-        fn run(ctx: *anyopaque, loop: *xev.Loop) bool {
-            const recorder: Recorder = @ptrCast(@alignCast(ctx));
-            var drained = true;
-            if (Recorder == *DataRecorder) {
-                for (recorder.shards) |*shard| {
-                    if (!TimerLoop.cancelTimer(loop, shard.xevTimer, &shard.timerC, &shard.timerCancelC)) drained = false;
-                }
-            }
-            for (&recorder.tableTimerSlots) |*slot| {
-                if (!TimerLoop.cancelTimer(loop, slot.xevTimer, &slot.completion, &slot.cancelCompletion)) drained = false;
-            }
-            return drained;
-        }
-    };
+    const indexDrained = index.pollDrain(self.io);
+    const dataDrained = data.pollDrain(self.io);
+    return indexDrained and dataDrained;
 }

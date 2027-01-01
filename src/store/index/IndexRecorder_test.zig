@@ -52,7 +52,6 @@ const swapper = swap.Swapper(IndexRecorder, Table);
 const IndexRecorder = @import("IndexRecorder.zig");
 const TableTimerSlot = IndexRecorder.TableTimerSlot;
 const tableTimerCallback = IndexRecorder.tableTimerCallback;
-const PartitionTasks = @import("../PartitionTasks.zig");
 
 const testing = std.testing;
 
@@ -791,7 +790,7 @@ test "IndexRecorder background flusher survives load" {
     }
 
     try g.await(io);
-    PartitionTasks.stopRecorder(io, recorder);
+    recorder.drain(io);
     try recorder.shutdown(io, alloc);
 
     try testing.expectEqual(0, countMemItemsInRecorder(recorder));
@@ -869,7 +868,7 @@ test "IndexRecorder disk table merger survives large load" {
     }
 
     try g.await(io);
-    PartitionTasks.stopRecorder(io, recorder);
+    recorder.drain(io);
     try recorder.shutdown(io, alloc);
 
     try testing.expectEqual(0, countMemItemsInRecorder(recorder));

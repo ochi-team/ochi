@@ -428,7 +428,7 @@ pub fn halt(self: *DataRecorder, io: Io) void {
     self.jobs.close(io);
 }
 
-pub fn isIdle(self: *const DataRecorder, io: Io) bool {
+pub fn isIdle(self: *DataRecorder, io: Io) bool {
     return self.jobs.isIdle(io);
 }
 
@@ -437,13 +437,34 @@ fn haltAfterFailure(self: *DataRecorder, io: Io, err: anyerror) void {
     self.halt(io);
 }
 
-/// Joins jobs and releases timer references after the scheduler has removed callbacks.
+/// Stops scheduling,
+/// NOTE: Call outside the timer-loop thread while registrations are active.
 pub fn drain(self: *DataRecorder, io: Io) void {
     self.halt(io);
     // join before detaching, otherwise an arm can appear after the barrier
     self.jobs.wait(io);
-    self.timerLoop.assertDetached(self, &self.taskCtx);
+    self.timerLoop.detach(io, self, &self.taskCtx, cancelTimers);
     self.releaseTimerReferences(io);
+}
+
+pub fn pollDrain(self: *DataRecorder, io: Io) bool {
+    self.halt(io);
+    if (!self.isIdle(io)) return false;
+    if (!self.timerLoop.pollDetach(self, &self.taskCtx, cancelTimers)) return false;
+    self.releaseTimerReferences(io);
+    return true;
+}
+
+fn cancelTimers(ctx: *anyopaque, loop: *xev.Loop) bool {
+    const self: *DataRecorder = @ptrCast(@alignCast(ctx));
+    var drained = true;
+    for (self.shards) |*shard| {
+        if (!TimerLoop.cancelTimer(loop, shard.xevTimer, &shard.timerC, &shard.timerCancelC)) drained = false;
+    }
+    for (&self.tableTimerSlots) |*slot| {
+        if (!TimerLoop.cancelTimer(loop, slot.xevTimer, &slot.completion, &slot.cancelCompletion)) drained = false;
+    }
+    return drained;
 }
 
 pub fn shutdown(self: *DataRecorder, io: Io, alloc: Allocator) !void {

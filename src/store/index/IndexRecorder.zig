@@ -237,7 +237,7 @@ pub fn halt(self: *IndexRecorder, io: Io) void {
     self.jobs.close(io);
 }
 
-pub fn isIdle(self: *const IndexRecorder, io: Io) bool {
+pub fn isIdle(self: *IndexRecorder, io: Io) bool {
     return self.jobs.isIdle(io);
 }
 
@@ -246,13 +246,31 @@ fn haltAfterFailure(self: *IndexRecorder, io: Io, err: anyerror) void {
     self.halt(io);
 }
 
-/// Joins jobs and releases timer references after the scheduler has removed callbacks.
+/// Stops scheduling,
+/// NOTE: Call outside the timer-loop thread while registrations are active.
 pub fn drain(self: *IndexRecorder, io: Io) void {
     self.halt(io);
-    // Join timer-arm publishers before detaching; otherwise an arm can appear after the barrier.
+    // join before detaching, otherwise an arm can appear after the barrier
     self.jobs.wait(io);
-    self.timerLoop.assertDetached(self, &self.taskCtx);
+    self.timerLoop.detach(io, self, &self.taskCtx, cancelTimers);
     self.releaseTimerReferences(io);
+}
+
+pub fn pollDrain(self: *IndexRecorder, io: Io) bool {
+    self.halt(io);
+    if (!self.isIdle(io)) return false;
+    if (!self.timerLoop.pollDetach(self, &self.taskCtx, cancelTimers)) return false;
+    self.releaseTimerReferences(io);
+    return true;
+}
+
+fn cancelTimers(ctx: *anyopaque, loop: *xev.Loop) bool {
+    const self: *IndexRecorder = @ptrCast(@alignCast(ctx));
+    var drained = true;
+    for (&self.tableTimerSlots) |*slot| {
+        if (!TimerLoop.cancelTimer(loop, slot.xevTimer, &slot.completion, &slot.cancelCompletion)) drained = false;
+    }
+    return drained;
 }
 
 // TODO: find an approach to make it never fail,
