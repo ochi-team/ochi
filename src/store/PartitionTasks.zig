@@ -7,10 +7,7 @@ const TimerLoop = @import("../stds/xev/TimerLoop.zig");
 
 const PartitionTasks = @This();
 
-// TODO: If many partitions wait on readers, benchmark this scan against notifications
-// from the last reader and job completion. Measure CPU use and reclamation delay
-// before replacing polling; notifications must not lose the coordinator's reference.
-// Retry retirement without waiting for the next retention check.
+// TODO: benchmark notifications against polling for retirement
 const retirementIntervalNs = 5 * std.time.ns_per_s;
 
 io: Io,
@@ -94,10 +91,7 @@ fn collect(self: *PartitionTasks, stopped: bool) void {
 
         link.* = partition.nextEvicted;
         partition.nextEvicted = null;
-        // TODO: Benchmark timer delays during bulk eviction on slow storage. Transfer
-        // ready partitions to a cleanup executor instead of flushing and deleting on
-        // the loop thread. Run cleanup outside retiredMx. Keep ownership on submission
-        // failure, and join cleanup before the store frees paths and shared resources.
+        // TODO: move cleanup to a worker outside retiredMx to avoid blocking retirement on slow storage
         partition.release(self.io);
     }
 }
