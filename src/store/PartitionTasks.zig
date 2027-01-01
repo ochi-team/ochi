@@ -66,7 +66,7 @@ pub fn deinit(self: *PartitionTasks, alloc: Allocator) void {
     alloc.destroy(self);
 }
 
-fn retirementTick(ctx: *anyopaque) void {
+pub fn retirementTick(ctx: *anyopaque) void {
     const self: *PartitionTasks = @ptrCast(@alignCast(ctx));
     self.collect(false);
 }

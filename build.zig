@@ -306,6 +306,7 @@ pub fn build(b: *std.Build) void {
     //
     // defines test step to run the suites
 
+    // TODO: apply Fisher-Yates Shuffle to confirm no dependencies between the tests order
     const test_step = b.step("test", "Run all standalone test suites");
 
     for (suites) |suite| {

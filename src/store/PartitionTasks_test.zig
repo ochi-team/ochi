@@ -5,6 +5,7 @@ const xev = @import("xev");
 
 const Store = @import("../Store.zig");
 const Partition = @import("../Partition.zig");
+const PartitionTasks = @import("PartitionTasks.zig");
 const Layout = @import("../Layout.zig");
 const Conf = @import("../Conf.zig");
 const Runtime = @import("../Runtime.zig");
@@ -97,8 +98,10 @@ test "partition tasks retirement does not block the timer loop on queued jobs" {
             var probe: Probe = .{ .store = &store, .partition = expired, .expectDeadline = bufferedData };
             defer probe.stopped.set(io);
             conf.app.storeRetentionDays -= 1;
+            // Keep polling after the probe stops, so released jobs can finish retirement.
+            try store.timerLoop.addTimer(std.time.ns_per_ms, store.partitionTasks, PartitionTasks.retirementTick);
             try store.timerLoop.addTimer(std.time.ns_per_ms, &probe, Probe.tick);
-            try probe.stopped.waitTimeout(io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } });
+            try probe.stopped.waitTimeout(io, .{ .duration = .{ .raw = .fromSeconds(2), .clock = .awake } });
             try Io.Dir.accessAbsolute(io, expiredPath, .{});
 
             blocker.release.set(io);
@@ -115,7 +118,7 @@ test "partition tasks retirement does not block the timer loop on queued jobs" {
 
 fn waitRemoved(io: Io, path: []const u8) !void {
     // Bound the wait so a failed retirement reports an error instead of hanging the test.
-    for (0..500) |_| {
+    for (0..200) |_| {
         Io.Dir.accessAbsolute(io, path, .{}) catch |err| switch (err) {
             error.FileNotFound => return,
             else => return err,
